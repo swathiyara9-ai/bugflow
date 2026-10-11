@@ -164,10 +164,14 @@ REST_FRAMEWORK = {
 
 # ---------------------------------------------------------------------------
 # SimpleJWT – token lifetimes from .env
+# Our custom user uses "user_id" (not the default "id") as its primary key, so
+# tell SimpleJWT which field/claim to use (architecture.md section 4).
 # ---------------------------------------------------------------------------
 SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(minutes=env("JWT_ACCESS_MINUTES")),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=env("JWT_REFRESH_DAYS")),
+    "USER_ID_FIELD": "user_id",
+    "USER_ID_CLAIM": "user_id",
 }
 
 # ---------------------------------------------------------------------------

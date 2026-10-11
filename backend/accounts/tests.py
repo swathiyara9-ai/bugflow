@@ -1,3 +1,399 @@
-from django.test import TestCase
+"""
+Tests for Phase 2.1 (auth) and Phase 2.2 (roles + user management).
 
-# Create your tests here.
+Uses Django's APITestCase. These tests do NOT need the dataset import; they
+create their own users so they run fast and independently.
+"""
+
+from django.contrib.auth import get_user_model
+from django.urls import reverse
+from rest_framework import status
+from rest_framework.test import APITestCase
+
+User = get_user_model()
+
+# A password that passes Django's validators (length, not common, not numeric).
+STRONG_PASSWORD = "Sup3rSecret!Pass"
+
+
+def make_user(email, role, password=STRONG_PASSWORD, display_name=None, is_active=True):
+    """Helper: create a user with a hashed password and a chosen role."""
+    return User.objects.create_user(
+        email=email,
+        password=password,
+        display_name=display_name or email.split("@")[0],
+        role=role,
+        is_active=is_active,
+    )
+
+
+class AuthTests(APITestCase):
+    """Phase 2.1 – register, login, refresh, me."""
+
+    def setUp(self):
+        self.register_url = reverse("register")
+        self.login_url = reverse("login")
+        self.refresh_url = reverse("token-refresh")
+        self.me_url = reverse("me")
+
+    # --- register ---
+
+    def test_register_ok_creates_tester(self):
+        res = self.client.post(
+            self.register_url,
+            {
+                "display_name": "New Tester",
+                "email": "new.tester@example.org",
+                "password": STRONG_PASSWORD,
+                "confirm_password": STRONG_PASSWORD,
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        user = User.objects.get(email="new.tester@example.org")
+        self.assertEqual(user.role, "TESTER")
+        # Password is stored hashed, never in plain text, and never in the reply.
+        self.assertNotEqual(user.password, STRONG_PASSWORD)
+        self.assertNotIn("password", res.data)
+
+    def test_register_duplicate_email_400(self):
+        make_user("dup@example.org", "TESTER")
+        res = self.client.post(
+            self.register_url,
+            {
+                "display_name": "Dup",
+                "email": "dup@example.org",
+                "password": STRONG_PASSWORD,
+                "confirm_password": STRONG_PASSWORD,
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_register_password_mismatch_400(self):
+        res = self.client.post(
+            self.register_url,
+            {
+                "display_name": "Mismatch",
+                "email": "mismatch@example.org",
+                "password": STRONG_PASSWORD,
+                "confirm_password": "Different1!Pass",
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_register_weak_password_400(self):
+        res = self.client.post(
+            self.register_url,
+            {
+                "display_name": "Weak",
+                "email": "weak@example.org",
+                "password": "123",
+                "confirm_password": "123",
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_client_cannot_set_its_own_role(self):
+        # Even if a client sends "role": "ADMIN", the account must be a TESTER.
+        res = self.client.post(
+            self.register_url,
+            {
+                "display_name": "Sneaky",
+                "email": "sneaky@example.org",
+                "password": STRONG_PASSWORD,
+                "confirm_password": STRONG_PASSWORD,
+                "role": "ADMIN",
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        user = User.objects.get(email="sneaky@example.org")
+        self.assertEqual(user.role, "TESTER")
+
+    # --- login ---
+
+    def test_login_ok_for_each_role(self):
+        for role in ["ADMIN", "PROJECT_MANAGER", "DEVELOPER", "TESTER"]:
+            email = f"{role.lower()}@example.org"
+            make_user(email, role)
+            res = self.client.post(
+                self.login_url,
+                {"email": email, "password": STRONG_PASSWORD},
+                format="json",
+            )
+            self.assertEqual(res.status_code, status.HTTP_200_OK, role)
+            self.assertIn("access", res.data)
+            self.assertIn("refresh", res.data)
+            self.assertEqual(res.data["user"]["role"], role)
+
+    def test_login_token_contains_role_claim(self):
+        make_user("dev@example.org", "DEVELOPER")
+        res = self.client.post(
+            self.login_url,
+            {"email": "dev@example.org", "password": STRONG_PASSWORD},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        # Decode the access token and check the custom 'role' claim is present.
+        from rest_framework_simplejwt.tokens import AccessToken
+
+        token = AccessToken(res.data["access"])
+        self.assertEqual(token["role"], "DEVELOPER")
+
+    def test_login_wrong_password_401(self):
+        make_user("wp@example.org", "TESTER")
+        res = self.client.post(
+            self.login_url,
+            {"email": "wp@example.org", "password": "totally-wrong"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_login_unknown_email_401(self):
+        res = self.client.post(
+            self.login_url,
+            {"email": "ghost@example.org", "password": STRONG_PASSWORD},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_inactive_user_cannot_login(self):
+        make_user("inactive@example.org", "TESTER", is_active=False)
+        res = self.client.post(
+            self.login_url,
+            {"email": "inactive@example.org", "password": STRONG_PASSWORD},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_refresh_returns_new_access(self):
+        make_user("refresh@example.org", "TESTER")
+        login = self.client.post(
+            self.login_url,
+            {"email": "refresh@example.org", "password": STRONG_PASSWORD},
+            format="json",
+        )
+        res = self.client.post(
+            self.refresh_url, {"refresh": login.data["refresh"]}, format="json"
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIn("access", res.data)
+
+    # --- me ---
+
+    def test_me_with_token_ok(self):
+        make_user("me@example.org", "PROJECT_MANAGER")
+        login = self.client.post(
+            self.login_url,
+            {"email": "me@example.org", "password": STRONG_PASSWORD},
+            format="json",
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['access']}")
+        res = self.client.get(self.me_url)
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["email"], "me@example.org")
+        self.assertEqual(res.data["role"], "PROJECT_MANAGER")
+
+    def test_me_without_token_401(self):
+        res = self.client.get(self.me_url)
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_me_with_tampered_token_401(self):
+        make_user("tamper@example.org", "TESTER")
+        login = self.client.post(
+            self.login_url,
+            {"email": "tamper@example.org", "password": STRONG_PASSWORD},
+            format="json",
+        )
+        # Flip the last character to make the signature invalid.
+        bad = login.data["access"][:-1] + ("a" if login.data["access"][-1] != "a" else "b")
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {bad}")
+        res = self.client.get(self.me_url)
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+def login(client, email, password=STRONG_PASSWORD):
+    """Log in and set the Bearer token on the test client. Returns the response."""
+    res = client.post(
+        reverse("login"), {"email": email, "password": password}, format="json"
+    )
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {res.data['access']}")
+    return res
+
+
+class UserManagementTests(APITestCase):
+    """Phase 2.2 – the admin-only users API and the PM developer-list exception."""
+
+    def setUp(self):
+        self.users_url = reverse("user-list-create")
+        # Users to act as callers.
+        self.admin = make_user("boss@example.org", "ADMIN")
+        self.pm = make_user("pm@example.org", "PROJECT_MANAGER")
+        self.dev = make_user("dev1@example.org", "DEVELOPER")
+        self.tester = make_user("tester1@example.org", "TESTER")
+
+    # --- list ---
+
+    def test_users_list_admin_ok(self):
+        login(self.client, self.admin.email)
+        res = self.client.get(self.users_url)
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+
+    def test_users_list_pm_developers_only_ok(self):
+        # A PM may fetch the developer list (for the assignment dropdown).
+        login(self.client, self.pm.email)
+        res = self.client.get(self.users_url, {"role": "DEVELOPER"})
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        for row in res.data["results"]:
+            self.assertEqual(row["role"], "DEVELOPER")
+
+    def test_users_list_pm_other_role_403(self):
+        # A PM asking for anything other than developers is forbidden.
+        login(self.client, self.pm.email)
+        res = self.client.get(self.users_url)  # no role filter -> not allowed
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_users_list_developer_403(self):
+        login(self.client, self.dev.email)
+        res = self.client.get(self.users_url)
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_users_list_tester_403(self):
+        login(self.client, self.tester.email)
+        res = self.client.get(self.users_url)
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_users_list_no_token_401(self):
+        self.client.credentials()  # clear any auth
+        res = self.client.get(self.users_url)
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    # --- create ---
+
+    def test_users_create_admin_ok(self):
+        login(self.client, self.admin.email)
+        res = self.client.post(
+            self.users_url,
+            {
+                "display_name": "Fresh Dev",
+                "email": "fresh.dev@example.org",
+                "role": "DEVELOPER",
+                "password": STRONG_PASSWORD,
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data["role"], "DEVELOPER")
+
+    def test_users_create_pm_403(self):
+        login(self.client, self.pm.email)
+        res = self.client.post(
+            self.users_url,
+            {
+                "display_name": "Nope",
+                "email": "nope@example.org",
+                "password": STRONG_PASSWORD,
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_users_create_no_token_401(self):
+        self.client.credentials()
+        res = self.client.post(
+            self.users_url,
+            {
+                "display_name": "Nope",
+                "email": "nope2@example.org",
+                "password": STRONG_PASSWORD,
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+
+    # --- detail: get / patch / delete ---
+
+    def test_user_detail_get_admin_ok(self):
+        login(self.client, self.admin.email)
+        res = self.client.get(reverse("user-detail", args=[self.dev.user_id]))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["user_id"], self.dev.user_id)
+
+    def test_user_detail_get_pm_403(self):
+        login(self.client, self.pm.email)
+        res = self.client.get(reverse("user-detail", args=[self.dev.user_id]))
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_role_change_only_by_admin(self):
+        # PM tries to promote a developer -> 403, role unchanged.
+        login(self.client, self.pm.email)
+        res = self.client.patch(
+            reverse("user-detail", args=[self.dev.user_id]),
+            {"role": "ADMIN"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+        self.dev.refresh_from_db()
+        self.assertEqual(self.dev.role, "DEVELOPER")
+
+        # ADMIN changes the same role -> 200, role updated.
+        login(self.client, self.admin.email)
+        res = self.client.patch(
+            reverse("user-detail", args=[self.dev.user_id]),
+            {"role": "PROJECT_MANAGER"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.dev.refresh_from_db()
+        self.assertEqual(self.dev.role, "PROJECT_MANAGER")
+
+    def test_user_delete_without_issues_deletes(self):
+        # This tester has no issues, so a DELETE removes the row (204).
+        login(self.client, self.admin.email)
+        res = self.client.delete(reverse("user-detail", args=[self.tester.user_id]))
+        self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(User.objects.filter(pk=self.tester.user_id).exists())
+
+    def test_user_delete_with_issues_deactivates(self):
+        # Give the developer an issue, then DELETE should deactivate, not delete.
+        from projects.models import Project
+        from issues.models import WorkflowState, Issue
+
+        state = WorkflowState.objects.create(
+            state_id="ST-01", state_name="Open", sequence=1, terminal=False
+        )
+        project = Project.objects.create(
+            project_id="PRJ-999",
+            project_name="Temp",
+            created_date="2024-01-01",
+            lifecycle_status="ACTIVE",
+        )
+        Issue.objects.create(
+            issue_id="BUG-99999",
+            title="t",
+            description="d",
+            issue_type="Bug",
+            severity="Low",
+            priority="P3",
+            status=state,
+            project=project,
+            created_by=self.dev,
+            assigned_to=self.dev,
+        )
+        login(self.client, self.admin.email)
+        res = self.client.delete(reverse("user-detail", args=[self.dev.user_id]))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.dev.refresh_from_db()
+        self.assertTrue(User.objects.filter(pk=self.dev.user_id).exists())  # still there
+        self.assertFalse(self.dev.is_active)  # but deactivated
+
+    def test_user_delete_no_token_401(self):
+        self.client.credentials()
+        res = self.client.delete(reverse("user-detail", args=[self.tester.user_id]))
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
