@@ -21,6 +21,20 @@ def _role(user):
     return None
 
 
+class OrPermission(BasePermission):
+    """
+    Combine several permission classes with OR (pass if ANY passes).
+    DRF permission instances don't support the '|' operator, so we use this
+    small wrapper: OrPermission(IsAdminOrPM(), IsTester()).
+    """
+
+    def __init__(self, *perms):
+        self.perms = perms
+
+    def has_permission(self, request, view):
+        return any(p.has_permission(request, view) for p in self.perms)
+
+
 class IsAdmin(BasePermission):
     """Allow only ADMIN users."""
 

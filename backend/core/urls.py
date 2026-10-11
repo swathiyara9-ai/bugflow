@@ -14,4 +14,8 @@ urlpatterns = [
     path("health/", views.health_check, name="health-check"),
     # Auth + user management (accounts app)
     path("", include("accounts.urls")),
+    # Issues + workflow states (issues app)
+    path("", include("issues.urls")),
+    # Projects (projects app)
+    path("", include("projects.urls")),
 ]
