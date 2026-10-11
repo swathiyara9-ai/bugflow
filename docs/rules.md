@@ -112,3 +112,20 @@ Never claim a test passed or a feature works unless it was actually run. Show th
 ## 12. Definition of done (per phase)
 
 A phase is done only when: the tasks in `phases.md` are complete, tests for the phase pass, the checkpoint steps work, the report in section 3 has been delivered, and the owner has confirmed.
+
+## 13. Phase notes
+
+After every phase (or chunk of phases), create `docs/phase-notes/phase-<number>.md`. It must be written for a student who has to explain this work to a mentor. Use plain, easy words and ONLY describe what was actually done in this repo (check the real files and test output; never guess). Sections:
+
+1. Goal in one sentence.
+2. What was built, in plain words, with a simple real-life analogy.
+3. How it works step by step (a small text diagram of the flow).
+4. Files created or changed, each with a one-line purpose.
+5. Key concepts explained simply (a mini glossary for this phase).
+6. Commands used and what each one does.
+7. How to verify, with the real results.
+8. Tests added (names) and the real result.
+9. Problems hit and how they were fixed.
+10. Five likely mentor questions with short answers.
+11. What to show in the demo (screenshots to take).
+

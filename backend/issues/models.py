@@ -4,6 +4,8 @@ Issue-tracking models – WorkflowState (status lookup) and Issue.
 Fields, choices, FKs, indexes and on_delete rules match architecture.md §4.
 """
 
+from datetime import date
+
 from django.conf import settings
 from django.db import models
 
@@ -95,8 +97,11 @@ class Issue(models.Model):
     )
 
     # --- dates ---
-    created_date = models.DateField(auto_now_add=True)
-    updated_date = models.DateField(auto_now=True)
+    # Not using auto_now_add / auto_now because the import command needs to
+    # set explicit dates from the CSV.  default=date.today auto-fills for new
+    # issues created through the API.
+    created_date = models.DateField(default=date.today)
+    updated_date = models.DateField(default=date.today)
     resolved_date = models.DateField(null=True, blank=True)
 
     # --- optional detail fields ---
