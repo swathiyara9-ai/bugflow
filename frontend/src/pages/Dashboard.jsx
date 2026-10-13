@@ -1,25 +1,19 @@
 /*
- * Simple Dashboard placeholder for Phase 2.3 (prd.md section 12).
- * Shows the logged-in user's name and role, plus a Logout button.
- * The real role-specific dashboard with counts and charts comes in Phase 4.2.
+ * Simple Dashboard placeholder (Phase 2.3, kept for Phase 3.3).
+ * Now sits inside the shared Layout (sidebar + top bar), so it no longer
+ * needs its own Logout button. The real role-specific dashboard with counts
+ * and charts comes in Phase 4.2.
  */
 
-import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 
 export default function Dashboard() {
-  const { user, logout } = useAuth()
-  const navigate = useNavigate()
-
-  function handleLogout() {
-    logout()
-    navigate('/login', { replace: true })
-  }
+  const { user } = useAuth()
 
   return (
-    <div className="center-screen">
-      <div className="dashboard-card">
-        <h1>Dashboard</h1>
+    <div className="page">
+      <h1>Dashboard</h1>
+      <div className="card dashboard-placeholder">
         <p>
           Welcome, <strong>{user.display_name}</strong>
         </p>
@@ -27,11 +21,9 @@ export default function Dashboard() {
           Your role: <span className="role-pill">{user.role}</span>
         </p>
         <p className="muted">
-          Issue lists and role dashboards arrive in the next phases.
+          Role dashboards with counts and charts arrive in Phase 4.2. For now, open Issues to
+          work with real data.
         </p>
-        <button className="btn btn-secondary" onClick={handleLogout}>
-          Logout
-        </button>
       </div>
     </div>
   )

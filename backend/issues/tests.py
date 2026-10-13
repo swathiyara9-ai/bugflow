@@ -409,6 +409,45 @@ class IssueAPITests(APITestCase):
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertEqual(res.data["assigned_to_name"], "Dev2")
 
+    # --- Closed issues cannot be reassigned (Phase 3.3 bug 8) ---
+
+    def test_assign_closed_issue_400(self):
+        # A PM trying to reassign a Closed issue gets 400 with a clear message.
+        issue = self.make_issue(assigned_to=self.dev)
+        Issue.objects.filter(issue_id=issue.issue_id).update(status=self.st_closed)
+        self.login(self.pm)
+        res = self.client.post(
+            reverse("issue-assign", args=[issue.issue_id]),
+            {"assigned_to": self.dev2.user_id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("Closed issues cannot be reassigned", res.data["detail"])
+
+    def test_assign_closed_issue_400_admin(self):
+        # Even an ADMIN cannot reassign a Closed issue.
+        issue = self.make_issue()
+        Issue.objects.filter(issue_id=issue.issue_id).update(status=self.st_closed)
+        self.login(self.admin)
+        res = self.client.post(
+            reverse("issue-assign", args=[issue.issue_id]),
+            {"assigned_to": self.dev.user_id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_unassign_closed_issue_400(self):
+        # Unassigning (assigned_to = null) is also blocked on a Closed issue.
+        issue = self.make_issue(assigned_to=self.dev)
+        Issue.objects.filter(issue_id=issue.issue_id).update(status=self.st_closed)
+        self.login(self.pm)
+        res = self.client.post(
+            reverse("issue-assign", args=[issue.issue_id]),
+            {"assigned_to": None},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+
 
     # ------------------------------------------------------------------
     # PHASE 3.2 – STATUS WORKFLOW

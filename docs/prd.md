@@ -100,6 +100,7 @@ Allowed transitions:
 - Resolved → Closed
 
 Any other transition is rejected with HTTP 400 and a clear message. (The dataset has a `reopen_count` field; a reopen flow is a later milestone.)
+Closed issues cannot be reassigned: the assign endpoint returns HTTP 400 with the message "Closed issues cannot be reassigned", and the UI hides the Assign button.
 
 Fields required when creating an issue: title, description, issue_type, severity, priority, project.
 Optional: assigned_to, component, environment, business_impact, steps_to_reproduce, expected_result, actual_result.

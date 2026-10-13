@@ -136,6 +136,14 @@ class IssueAssignView(APIView):
     def post(self, request, issue_id):
         issue = get_object_or_404(Issue, issue_id=issue_id)
 
+        # Closed issues are final (prd.md section 6): they cannot be
+        # reassigned or unassigned. The frontend also hides the Assign button.
+        if issue.status.state_name == "Closed":
+            return Response(
+                {"detail": "Closed issues cannot be reassigned"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         # assigned_to may be a user_id or null (to unassign).
         if "assigned_to" not in request.data:
             return Response(

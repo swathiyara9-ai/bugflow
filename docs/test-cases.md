@@ -124,6 +124,7 @@
 | STAT-18 | Resolved is final (this milestone) | Resolved → In Progress | 400 | | |
 | STAT-19 | Same status | Open → Open | 400 | | |
 | STAT-20 | Invalid status name | `status = "Done"` | 400 | | |
+| STAT-21 | Closed issue cannot be reassigned | PM (or Admin) assigns or unassigns a Closed issue | 400, message "Closed issues cannot be reassigned"; the Assign button is hidden in the UI | | |
 
 ## F. Dashboards (Day 4)
 
@@ -228,7 +229,7 @@
 | Auth | AUTH-01 to AUTH-05, AUTH-06 to AUTH-11, AUTH-13, AUTH-14 |
 | Permissions | ROLE-01 to ROLE-15 |
 | Issues | ISS-01 to ISS-18 |
-| Status and assignment | STAT-01 to STAT-20 |
+| Status and assignment | STAT-01 to STAT-21 |
 | Dashboard and reports | DASH-01 to DASH-05, REP-01, REP-02, REP-06 |
 | Filters | FIL-01 to FIL-08, FIL-12 |
 
@@ -242,7 +243,7 @@ Command: `python manage.py test` (all must pass before Day 5 sign-off).
 | B. Authentication | 18 | | | |
 | C. Role-based access | 16 | | | |
 | D. Issue CRUD | 18 | | | |
-| E. Assignment and status | 20 | | | |
+| E. Assignment and status | 21 | | | |
 | F. Dashboards | 10 | | | |
 | G. Search and filter | 15 | | | |
 | H. Reports | 6 | | | |

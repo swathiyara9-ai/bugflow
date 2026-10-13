@@ -175,9 +175,16 @@ SIMPLE_JWT = {
 }
 
 # ---------------------------------------------------------------------------
-# CORS – allow the React dev server (rules.md §5: not "*")
+# CORS – allow only the local React dev server (rules.md §5: never "*").
+# Both spellings of the Vite dev origin are always allowed, because the
+# browser's Origin header must match exactly and Vite may be opened as
+# localhost or as 127.0.0.1. Extra origins can still be added in .env as a
+# comma-separated CORS_ALLOWED_ORIGINS list.
 # ---------------------------------------------------------------------------
-CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS")
+CORS_ALLOWED_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+] + env.list("CORS_ALLOWED_ORIGINS", default=[])
 
 # ---------------------------------------------------------------------------
 # App-specific settings
