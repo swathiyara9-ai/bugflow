@@ -6,6 +6,8 @@ so they don't depend on the dataset import. Each test method logs in as the
 role it needs and hits the API through the test client.
 """
 
+import csv
+import io
 from datetime import date
 
 from django.contrib.auth import get_user_model
@@ -550,4 +552,649 @@ class IssueAPITests(APITestCase):
         issue = self.make_issue(assigned_to=self.dev2)  # Open, owned by dev2
         res = self._status(self.dev, issue, "In Progress")
         self.assertEqual(res.status_code, status.HTTP_404_NOT_FOUND)
+
+
+# ==========================================================================
+# Phase 4.1 – issue-list filters/search, dashboard summary, reports, CSV
+# ==========================================================================
+
+
+class Phase41Data(APITestCase):
+    """
+    Shared fixture for every Phase 4.1 test (8 issues, known numbers):
+
+        id          project  status        type             pri  assg   creator  day
+        BUG-00001   PRJ-001  Open          Bug              P0   dev    tester   1
+        BUG-00002   PRJ-001  In Progress   Bug              P1   dev    tester   2
+        BUG-00003   PRJ-001  Testing       Enhancement      P2   dev2   tester2  3
+        BUG-00004   PRJ-001  Open          Feature Request  P3   -      pm       4
+        BUG-00005   PRJ-002  Resolved      Bug              P1   dev    tester   5
+        BUG-00006   PRJ-002  Closed        Support Ticket   P2   dev2   tester2  6
+        BUG-00007   PRJ-003  Open          Technical Debt   P0   dev2   tester   7
+        BUG-00008   PRJ-003  In Progress   Bug              P1   dev    tester2  8
+
+    Totals: 8 issues – Open 3, In Progress 2, Testing 1, Resolved 1, Closed 1.
+    By type: Bug 4, the other four types 1 each.
+    PRJ-001 (pm) = 4 issues, PRJ-002 (pm2) = 2, PRJ-003 (no PM) = 2.
+    created_date == updated_date == 2024-01-<day>.
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.st_open = WorkflowState.objects.create(
+            state_id="ST-01", state_name="Open", sequence=1, terminal=False
+        )
+        cls.st_prog = WorkflowState.objects.create(
+            state_id="ST-02", state_name="In Progress", sequence=2, terminal=False
+        )
+        cls.st_test = WorkflowState.objects.create(
+            state_id="ST-03", state_name="Testing", sequence=3, terminal=False
+        )
+        cls.st_res = WorkflowState.objects.create(
+            state_id="ST-04", state_name="Resolved", sequence=4, terminal=True
+        )
+        cls.st_closed = WorkflowState.objects.create(
+            state_id="ST-05", state_name="Closed", sequence=5, terminal=True
+        )
+
+        cls.admin = make_user("admin41@example.org", "ADMIN")
+        cls.pm = make_user("pm41@example.org", "PROJECT_MANAGER")           # manages PRJ-001
+        cls.pm2 = make_user("pm2-41@example.org", "PROJECT_MANAGER")        # manages PRJ-002
+        cls.pm_empty = make_user("pmempty@example.org", "PROJECT_MANAGER")  # manages nothing
+        cls.dev = make_user("dev41@example.org", "DEVELOPER")
+        cls.dev2 = make_user("dev2-41@example.org", "DEVELOPER")
+        cls.tester = make_user("tester41@example.org", "TESTER")
+        cls.tester2 = make_user("tester2-41@example.org", "TESTER")
+
+        cls.p1 = Project.objects.create(
+            project_id="PRJ-001", project_name="Payments", description="",
+            created_date=date(2024, 1, 1), project_manager=cls.pm,
+            lifecycle_status="ACTIVE",
+        )
+        cls.p2 = Project.objects.create(
+            project_id="PRJ-002", project_name="Website", description="",
+            created_date=date(2024, 1, 1), project_manager=cls.pm2,
+            lifecycle_status="ACTIVE",
+        )
+        cls.p3 = Project.objects.create(
+            project_id="PRJ-003", project_name="Mobile", description="",
+            created_date=date(2024, 1, 1), project_manager=None,
+            lifecycle_status="ACTIVE",
+        )
+
+        states = {
+            "Open": cls.st_open, "In Progress": cls.st_prog, "Testing": cls.st_test,
+            "Resolved": cls.st_res, "Closed": cls.st_closed,
+        }
+        projects = {"PRJ-001": cls.p1, "PRJ-002": cls.p2, "PRJ-003": cls.p3}
+        users = {
+            "dev": cls.dev, "dev2": cls.dev2, "pm": cls.pm,
+            "tester": cls.tester, "tester2": cls.tester2, None: None,
+        }
+        rows = [
+            ("BUG-00001", "Payment gateway timeout", "PRJ-001", "Open", "Bug",
+             "Critical", "P0", "dev", "tester", 1),
+            ("BUG-00002", "Checkout button does nothing", "PRJ-001", "In Progress", "Bug",
+             "High", "P1", "dev", "tester", 2),
+            ("BUG-00003", "Add dark mode toggle", "PRJ-001", "Testing", "Enhancement",
+             "Medium", "P2", "dev2", "tester2", 3),
+            ("BUG-00004", "Search results are slow", "PRJ-001", "Open", "Feature Request",
+             "Low", "P3", None, "pm", 4),
+            ("BUG-00005", "Payment page crashes on save", "PRJ-002", "Resolved", "Bug",
+             "High", "P1", "dev", "tester", 5),
+            ("BUG-00006", "Contact form rejects valid email", "PRJ-002", "Closed",
+             "Support Ticket", "Medium", "P2", "dev2", "tester2", 6),
+            ("BUG-00007", "Database index missing", "PRJ-003", "Open", "Technical Debt",
+             "Low", "P0", "dev2", "tester", 7),
+            ("BUG-00008", "Login fails with space in email", "PRJ-003", "In Progress", "Bug",
+             "Critical", "P1", "dev", "tester2", 8),
+        ]
+        for issue_id, title, project_id, state, itype, severity, priority, assg, creator, day in rows:
+            Issue.objects.create(
+                issue_id=issue_id, title=title, description="desc",
+                issue_type=itype, severity=severity, priority=priority,
+                status=states[state], project=projects[project_id],
+                assigned_to=users[assg], created_by=users[creator],
+                created_date=date(2024, 1, day), updated_date=date(2024, 1, day),
+            )
+
+    def login(self, user):
+        res = self.client.post(
+            reverse("login"), {"email": user.email, "password": PW}, format="json"
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {res.data['access']}")
+        return res
+
+
+
+class IssueFilterTests(Phase41Data):
+    """Phase 4.1 part 1: ?search=, exact filters and ?ordering= on GET /api/issues/."""
+
+    def count_of(self, user, query=""):
+        """Log in as `user` and return the result count for /api/issues/ + query."""
+        self.login(user)
+        res = self.client.get(reverse("issue-list-create") + query)
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        return res.data["count"]
+
+    # --- search (title or issue_id, case-insensitive contains) ---
+
+    def test_search_by_title_is_case_insensitive(self):
+        self.assertEqual(self.count_of(self.admin, "?search=payment"), 2)   # 00001, 00005
+        self.assertEqual(self.count_of(self.admin, "?search=PAYMENT"), 2)
+
+    def test_search_by_issue_id(self):
+        self.login(self.admin)
+        res = self.client.get(reverse("issue-list-create") + "?search=00003")
+        self.assertEqual(res.data["count"], 1)
+        self.assertEqual(res.data["results"][0]["issue_id"], "BUG-00003")
+
+    def test_search_without_match_returns_empty_list(self):
+        self.assertEqual(self.count_of(self.admin, "?search=zzz-nothing"), 0)
+
+    # --- exact filters ---
+
+    def test_filter_project(self):
+        self.assertEqual(self.count_of(self.admin, "?project=PRJ-001"), 4)
+
+    def test_filter_issue_type(self):
+        self.assertEqual(self.count_of(self.admin, "?issue_type=Bug"), 4)
+
+    def test_filter_status_by_state_name(self):
+        self.assertEqual(self.count_of(self.admin, "?status=Open"), 3)
+        self.assertEqual(self.count_of(self.admin, "?status=Closed"), 1)
+
+    def test_filter_priority(self):
+        self.assertEqual(self.count_of(self.admin, "?priority=P0"), 2)
+        self.assertEqual(self.count_of(self.admin, "?priority=P1"), 3)
+
+    def test_filter_severity(self):
+        self.assertEqual(self.count_of(self.admin, "?severity=Critical"), 2)  # 00001, 00008
+
+    def test_filter_assigned_to_user_id(self):
+        self.assertEqual(self.count_of(self.admin, f"?assigned_to={self.dev.user_id}"), 4)
+
+    def test_filter_created_by_user_id(self):
+        self.assertEqual(self.count_of(self.admin, f"?created_by={self.tester.user_id}"), 4)
+
+    def test_filters_combine_with_and(self):
+        # PRJ-001 + Open + Bug -> only BUG-00001.
+        self.assertEqual(
+            self.count_of(self.admin, "?project=PRJ-001&status=Open&issue_type=Bug"), 1
+        )
+        # PRJ-001 + Resolved -> nothing (AND, not OR).
+        self.assertEqual(self.count_of(self.admin, "?project=PRJ-001&status=Resolved"), 0)
+
+    def test_assigned_to_me(self):
+        self.assertEqual(self.count_of(self.dev, "?assigned_to=me"), 4)
+        self.assertEqual(self.count_of(self.dev2, "?assigned_to=me"), 3)
+
+    def test_created_by_me(self):
+        self.assertEqual(self.count_of(self.tester, "?created_by=me"), 4)
+        self.assertEqual(self.count_of(self.tester2, "?created_by=me"), 3)
+
+    def test_unknown_values_return_empty_list_not_error(self):
+        for query in (
+            "?status=Banana", "?project=PRJ-999", "?issue_type=Nope", "?priority=P9",
+            "?severity=SkyHigh", "?assigned_to=USR-999", "?created_by=USR-999",
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(self.count_of(self.admin, query), 0)
+
+
+    # --- ordering ---
+
+    def test_default_ordering_is_newest_first(self):
+        self.login(self.admin)
+        res = self.client.get(reverse("issue-list-create"))
+        self.assertEqual(res.data["results"][0]["issue_id"], "BUG-00008")
+
+    def test_ordering_created_date(self):
+        self.login(self.admin)
+        asc = self.client.get(reverse("issue-list-create") + "?ordering=created_date")
+        desc = self.client.get(reverse("issue-list-create") + "?ordering=-created_date")
+        self.assertEqual(asc.data["results"][0]["issue_id"], "BUG-00001")
+        self.assertEqual(asc.data["results"][-1]["issue_id"], "BUG-00008")
+        self.assertEqual(desc.data["results"][0]["issue_id"], "BUG-00008")
+
+    def test_ordering_updated_date(self):
+        self.login(self.admin)
+        asc = self.client.get(reverse("issue-list-create") + "?ordering=updated_date")
+        desc = self.client.get(reverse("issue-list-create") + "?ordering=-updated_date")
+        self.assertEqual(asc.data["results"][0]["issue_id"], "BUG-00001")
+        self.assertEqual(desc.data["results"][0]["issue_id"], "BUG-00008")
+
+    def test_ordering_priority_ascending(self):
+        self.login(self.admin)
+        res = self.client.get(reverse("issue-list-create") + "?ordering=priority")
+        priorities = [row["priority"] for row in res.data["results"]]
+        self.assertEqual(priorities, ["P0", "P0", "P1", "P1", "P1", "P2", "P2", "P3"])
+
+    def test_ordering_issue_id(self):
+        self.login(self.admin)
+        asc = self.client.get(reverse("issue-list-create") + "?ordering=issue_id")
+        desc = self.client.get(reverse("issue-list-create") + "?ordering=-issue_id")
+        self.assertEqual(asc.data["results"][0]["issue_id"], "BUG-00001")
+        self.assertEqual(desc.data["results"][0]["issue_id"], "BUG-00008")
+
+    def test_unknown_ordering_field_falls_back_to_default(self):
+        self.login(self.admin)
+        res = self.client.get(reverse("issue-list-create") + "?ordering=bananas")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["results"][0]["issue_id"], "BUG-00008")
+
+    # --- role scoping still applies on top of the filters ---
+
+    def test_developer_scoping_still_enforced_with_filters(self):
+        # Open issues are 00001 (dev), 00004 (unassigned), 00007 (dev2):
+        # the developer must only get the one assigned to them.
+        self.assertEqual(self.count_of(self.dev, "?status=Open"), 1)
+        self.login(self.dev)
+        res = self.client.get(reverse("issue-list-create") + "?status=Open")
+        self.assertEqual(res.data["results"][0]["issue_id"], "BUG-00001")
+
+    def test_developer_filter_for_someone_elses_issues_is_empty(self):
+        self.assertEqual(self.count_of(self.dev, f"?assigned_to={self.dev2.user_id}"), 0)
+
+    def test_developer_search_is_scoped_to_assigned(self):
+        # "database" only appears in BUG-00007 (assigned to dev2).
+        self.assertEqual(self.count_of(self.dev, "?search=database"), 0)
+        self.assertEqual(self.count_of(self.dev2, "?search=database"), 1)
+
+
+
+class DashboardSummaryTests(Phase41Data):
+    """Phase 4.1 part 2: GET /api/dashboard/summary/ for each role."""
+
+    # The fixture's status breakdown (8 issues) – must appear for every role.
+    FIXTURE_BY_STATUS = {"Open": 3, "In Progress": 2, "Testing": 1, "Resolved": 1, "Closed": 1}
+
+    def summary(self, user):
+        """Log in as `user` and return the parsed dashboard payload."""
+        self.login(user)
+        res = self.client.get(reverse("dashboard-summary"))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        return res.data
+
+    def test_requires_login_401(self):
+        res = self.client.get(reverse("dashboard-summary"))
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    # --- ADMIN ---
+
+    def test_admin_numbers(self):
+        data = self.summary(self.admin)
+        self.assertEqual(data["role"], "ADMIN")
+        self.assertEqual(data["total_users"], 8)
+        self.assertEqual(data["total_projects"], 3)
+        self.assertEqual(data["total_issues"], 8)
+        self.assertEqual(data["by_status"], self.FIXTURE_BY_STATUS)
+
+    def test_admin_recent_issues_are_the_5_newest(self):
+        data = self.summary(self.admin)
+        self.assertEqual(
+            [row["issue_id"] for row in data["recent_issues"]],
+            ["BUG-00008", "BUG-00007", "BUG-00006", "BUG-00005", "BUG-00004"],
+        )
+        first = data["recent_issues"][0]
+        self.assertEqual(
+            set(first),
+            {"issue_id", "title", "issue_type", "status", "priority", "priority_label"},
+        )
+        self.assertEqual(first["priority"], "P1")
+        self.assertEqual(first["priority_label"], "High")
+
+    def test_admin_recent_users_are_the_5_highest_ids(self):
+        data = self.summary(self.admin)
+        self.assertEqual(
+            [row["email"] for row in data["recent_users"]],
+            [
+                "tester2-41@example.org",   # USR-008
+                "tester41@example.org",     # USR-007
+                "dev2-41@example.org",      # USR-006
+                "dev41@example.org",        # USR-005
+                "pmempty@example.org",      # USR-004
+            ],
+        )
+        self.assertEqual(
+            set(data["recent_users"][0]), {"display_name", "email", "role"}
+        )
+
+    # --- PROJECT_MANAGER ---
+
+    def test_pm_numbers_and_project_overview(self):
+        data = self.summary(self.pm)
+        self.assertEqual(data["role"], "PROJECT_MANAGER")
+        self.assertEqual(data["my_projects"], 1)
+        self.assertEqual(data["total_issues"], 4)
+        self.assertEqual(
+            data["by_status"],
+            {"Open": 2, "In Progress": 1, "Testing": 1, "Resolved": 0, "Closed": 0},
+        )
+        self.assertEqual(
+            data["project_overview"],
+            [{
+                "project_id": "PRJ-001", "project_name": "Payments",
+                "total_issues": 4, "open": 2, "in_progress": 1,
+            }],
+        )
+
+    def test_pm_excludes_unmanaged_projects(self):
+        # pm2 manages only PRJ-002 (2 issues); PRJ-001/PRJ-003 are invisible.
+        data = self.summary(self.pm2)
+        self.assertEqual(data["my_projects"], 1)
+        self.assertEqual(data["total_issues"], 2)
+        self.assertEqual(
+            data["by_status"],
+            {"Open": 0, "In Progress": 0, "Testing": 0, "Resolved": 1, "Closed": 1},
+        )
+        self.assertEqual(
+            [row["project_id"] for row in data["project_overview"]], ["PRJ-002"]
+        )
+
+    def test_pm_with_no_projects_gets_zeros_and_empty_list(self):
+        data = self.summary(self.pm_empty)
+        self.assertEqual(data["role"], "PROJECT_MANAGER")
+        self.assertEqual(data["my_projects"], 0)
+        self.assertEqual(data["total_issues"], 0)
+        self.assertEqual(
+            data["by_status"],
+            {"Open": 0, "In Progress": 0, "Testing": 0, "Resolved": 0, "Closed": 0},
+        )
+        self.assertEqual(data["project_overview"], [])
+
+
+    # --- DEVELOPER ---
+
+    def test_developer_numbers(self):
+        data = self.summary(self.dev)
+        self.assertEqual(data["role"], "DEVELOPER")
+        self.assertEqual(data["assigned_issues"], 4)
+        self.assertEqual(
+            data["by_status"],
+            {"Open": 1, "In Progress": 2, "Testing": 0, "Resolved": 1, "Closed": 0},
+        )
+        self.assertEqual(
+            [row["issue_id"] for row in data["my_assigned_issues"]],
+            ["BUG-00008", "BUG-00005", "BUG-00002", "BUG-00001"],  # newest first
+        )
+        self.assertEqual(
+            set(data["my_assigned_issues"][0]),
+            {"issue_id", "title", "priority", "priority_label", "status"},
+        )
+        self.assertEqual(data["my_assigned_issues"][0]["priority_label"], "High")
+
+    def test_developer_counts_exclude_other_developers_issues(self):
+        # dev has 4 assigned issues, dev2 has 3 – the two sets never overlap.
+        data_dev = self.summary(self.dev)
+        data_dev2 = self.summary(self.dev2)
+        self.assertEqual(data_dev["assigned_issues"], 4)
+        self.assertEqual(data_dev2["assigned_issues"], 3)
+        dev_ids = {row["issue_id"] for row in data_dev["my_assigned_issues"]}
+        self.assertTrue(dev_ids.isdisjoint({"BUG-00003", "BUG-00006", "BUG-00007"}))
+
+    # --- TESTER ---
+
+    def test_tester_numbers(self):
+        data = self.summary(self.tester)
+        self.assertEqual(data["role"], "TESTER")
+        self.assertEqual(data["reported_issues"], 4)
+        self.assertEqual(
+            data["by_status"],
+            {"Open": 2, "In Progress": 1, "Testing": 0, "Resolved": 1, "Closed": 0},
+        )
+        self.assertEqual(
+            [row["issue_id"] for row in data["recent_reported_issues"]],
+            ["BUG-00007", "BUG-00005", "BUG-00002", "BUG-00001"],  # newest first
+        )
+        self.assertEqual(
+            set(data["recent_reported_issues"][0]),
+            {"issue_id", "title", "severity", "status"},
+        )
+        self.assertEqual(data["recent_reported_issues"][0]["severity"], "Low")
+
+    def test_tester_counts_only_own_reports(self):
+        # tester2 reported 3 issues (00003, 00006, 00008) – never the others.
+        data = self.summary(self.tester2)
+        self.assertEqual(data["reported_issues"], 3)
+        self.assertEqual(
+            data["by_status"],
+            {"Open": 0, "In Progress": 1, "Testing": 1, "Resolved": 0, "Closed": 1},
+        )
+
+    # --- all five statuses are always present, in workflow order ---
+
+    def test_all_five_statuses_present_for_every_role(self):
+        for user in (self.admin, self.pm, self.dev, self.tester):
+            with self.subTest(role=user.role):
+                data = self.summary(user)
+                self.assertEqual(
+                    list(data["by_status"].keys()),
+                    ["Open", "In Progress", "Testing", "Resolved", "Closed"],
+                )
+                for value in data["by_status"].values():
+                    self.assertIsInstance(value, int)
+
+    # --- performance: a small FIXED number of queries, not one per issue ---
+
+    def test_dashboard_uses_a_small_fixed_number_of_queries(self):
+        # Add 20 more issues; the query count must NOT grow with them.
+        for n in range(20):
+            Issue.objects.create(
+                issue_id=f"BUG-7{n:04d}", title=f"Extra issue {n}", description="d",
+                issue_type="Bug", severity="Low", priority="P3",
+                status=self.st_open, project=self.p1,
+                assigned_to=self.dev, created_by=self.tester,
+                created_date=date(2024, 3, 1), updated_date=date(2024, 3, 1),
+            )
+
+        self.login(self.admin)
+        with self.assertNumQueries(7):          # 1 JWT lookup + 6 aggregates
+            res = self.client.get(reverse("dashboard-summary"))
+        self.assertEqual(res.data["total_issues"], 28)
+
+        self.login(self.pm)
+        with self.assertNumQueries(5):          # 1 JWT lookup + 4 aggregates
+            self.client.get(reverse("dashboard-summary"))
+
+        self.login(self.dev)
+        with self.assertNumQueries(4):          # 1 JWT lookup + 3 aggregates
+            self.client.get(reverse("dashboard-summary"))
+
+        self.login(self.tester)
+        with self.assertNumQueries(4):
+            self.client.get(reverse("dashboard-summary"))
+
+
+
+class IssueReportTests(Phase41Data):
+    """Phase 4.1 part 3: GET /api/reports/issue-summary/ (ADMIN and PM only)."""
+
+    def report(self, user, query=""):
+        """Log in as `user` and return the parsed report payload."""
+        self.login(user)
+        res = self.client.get(reverse("report-issue-summary") + query)
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        return res.data
+
+    # --- totals and breakdowns (ADMIN) ---
+
+    def test_admin_totals_and_breakdowns(self):
+        data = self.report(self.admin)
+        self.assertEqual(data["total"], 8)
+        self.assertEqual(
+            data["by_type"],
+            {"Bug": 4, "Feature Request": 1, "Enhancement": 1,
+             "Support Ticket": 1, "Technical Debt": 1},
+        )
+        self.assertEqual(
+            data["by_status"],
+            {"Open": 3, "In Progress": 2, "Testing": 1, "Resolved": 1, "Closed": 1},
+        )
+
+    def test_total_equals_sum_of_by_type_and_by_status(self):
+        data = self.report(self.admin)
+        self.assertEqual(data["total"], sum(data["by_type"].values()))
+        self.assertEqual(data["total"], sum(data["by_status"].values()))
+
+    def test_rows_are_newest_first_with_all_fields(self):
+        data = self.report(self.admin)
+        self.assertEqual(len(data["rows"]), 8)
+        self.assertEqual(data["rows"][0]["issue_id"], "BUG-00008")
+        self.assertEqual(data["rows"][-1]["issue_id"], "BUG-00001")
+        self.assertEqual(
+            set(data["rows"][0]),
+            {"issue_id", "title", "issue_type", "priority", "status",
+             "assigned_to_name", "created_date"},
+        )
+        self.assertEqual(data["rows"][0]["created_date"], "2024-01-08")
+        self.assertEqual(data["rows"][0]["assigned_to_name"], "Dev41")
+
+    def test_rows_are_capped_at_50_newest(self):
+        for n in range(60):
+            Issue.objects.create(
+                issue_id=f"BUG-8{n:04d}", title=f"Bulk {n}", description="d",
+                issue_type="Bug", severity="Low", priority="P3",
+                status=self.st_open, project=self.p1, created_by=self.tester,
+                created_date=date(2024, 2, 1), updated_date=date(2024, 2, 1),
+            )
+        data = self.report(self.admin)
+        self.assertEqual(data["total"], 68)          # total counts EVERYTHING
+        self.assertEqual(len(data["rows"]), 50)       # ...but rows stop at 50
+        self.assertEqual(data["rows"][0]["issue_id"], "BUG-80059")  # newest id
+
+    # --- optional ?project= filter ---
+
+    def test_project_filter_admin(self):
+        data = self.report(self.admin, "?project=PRJ-002")
+        self.assertEqual(data["total"], 2)
+        self.assertEqual(
+            {row["issue_id"] for row in data["rows"]}, {"BUG-00005", "BUG-00006"}
+        )
+
+    def test_project_filter_unknown_project_is_empty(self):
+        data = self.report(self.admin, "?project=PRJ-999")
+        self.assertEqual(data["total"], 0)
+        self.assertEqual(data["rows"], [])
+        self.assertEqual(sum(data["by_type"].values()), 0)
+
+
+    # --- PM scoping (only the projects they manage) ---
+
+    def test_pm_sees_only_managed_project_issues(self):
+        data = self.report(self.pm)
+        self.assertEqual(data["total"], 4)
+        self.assertEqual(
+            {row["issue_id"] for row in data["rows"]},
+            {"BUG-00001", "BUG-00002", "BUG-00003", "BUG-00004"},
+        )
+        self.assertEqual(data["total"], sum(data["by_status"].values()))
+
+    def test_pm_project_filter_only_managed_projects(self):
+        own = self.report(self.pm, "?project=PRJ-001")
+        self.assertEqual(own["total"], 4)
+
+        other = self.report(self.pm, "?project=PRJ-002")   # managed by pm2
+        self.assertEqual(other["total"], 0)
+        self.assertEqual(other["rows"], [])
+        self.assertEqual(
+            other["by_type"],
+            {"Bug": 0, "Feature Request": 0, "Enhancement": 0,
+             "Support Ticket": 0, "Technical Debt": 0},
+        )
+
+    def test_pm_without_projects_gets_an_empty_report(self):
+        data = self.report(self.pm_empty)
+        self.assertEqual(data["total"], 0)
+        self.assertEqual(data["rows"], [])
+        self.assertEqual(
+            data["by_status"],
+            {"Open": 0, "In Progress": 0, "Testing": 0, "Resolved": 0, "Closed": 0},
+        )
+
+    # --- permissions ---
+
+    def test_developer_gets_403(self):
+        self.login(self.dev)
+        res = self.client.get(reverse("report-issue-summary"))
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_tester_gets_403(self):
+        self.login(self.tester)
+        res = self.client.get(reverse("report-issue-summary"))
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_developer_gets_403_on_csv_export(self):
+        self.login(self.dev)
+        res = self.client.get(reverse("report-issue-summary-export"))
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_requires_login_401(self):
+        res = self.client.get(reverse("report-issue-summary"))
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+
+class ReportCSVTests(Phase41Data):
+    """Phase 4.1 part 3b: GET /api/reports/issue-summary/export/ (CSV download)."""
+
+    def export(self, user, query=""):
+        """Log in as `user` and GET the CSV export."""
+        self.login(user)
+        return self.client.get(reverse("report-issue-summary-export") + query)
+
+    @staticmethod
+    def table_of(response):
+        """Parse the CSV body into a list of rows (list of cells)."""
+        return list(csv.reader(io.StringIO(response.content.decode())))
+
+    def test_csv_header_and_row_count(self):
+        res = self.export(self.admin)
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertTrue(res["Content-Type"].startswith("text/csv"))
+        self.assertIn("attachment", res["Content-Disposition"])
+        self.assertIn(".csv", res["Content-Disposition"])
+
+        table = self.table_of(res)
+        self.assertEqual(table[0], [
+            "issue_id", "title", "issue_type", "priority", "status",
+            "assigned_to_name", "created_date",
+        ])
+        self.assertEqual(len(table), 9)              # header + 8 data rows
+        self.assertEqual(table[1][0], "BUG-00008")   # newest first
+        self.assertEqual(table[1][4], "In Progress")
+        self.assertEqual(table[-1][0], "BUG-00001")  # oldest last
+
+    def test_csv_returns_all_matching_rows_for_pm(self):
+        res = self.export(self.pm)
+        table = self.table_of(res)
+        self.assertEqual(len(table), 5)              # header + 4 (PRJ-001 only)
+        self.assertEqual(
+            {row[0] for row in table[1:]},
+            {"BUG-00001", "BUG-00002", "BUG-00003", "BUG-00004"},
+        )
+
+    def test_csv_project_filter(self):
+        res = self.export(self.admin, "?project=PRJ-002")
+        table = self.table_of(res)
+        self.assertEqual(len(table), 3)              # header + 2 rows
+        self.assertEqual({row[0] for row in table[1:]}, {"BUG-00005", "BUG-00006"})
+
+    def test_csv_injection_cells_are_prefixed_with_quote(self):
+        # Titles a spreadsheet would treat as FORMULAS: =, +, - and @.
+        markers = ("=SUM(A1)", "+7551234", "-rm -rf", "@cmd")
+        for n, marker in enumerate(markers, start=1):
+            Issue.objects.create(
+                issue_id=f"BUG-9{n:04d}", title=marker, description="d",
+                issue_type="Bug", severity="Low", priority="P3",
+                status=self.st_open, project=self.p1, created_by=self.tester,
+                created_date=date(2024, 1, 10 + n), updated_date=date(2024, 1, 10 + n),
+            )
+
+        res = self.export(self.admin)
+        titles = {row[0]: row[1] for row in self.table_of(res)[1:]}
+        for n, marker in enumerate(markers, start=1):
+            with self.subTest(marker=marker):
+                self.assertEqual(titles[f"BUG-9{n:04d}"], "'" + marker)
+
 

@@ -23,4 +23,21 @@ urlpatterns = [
         views.IssueStatusView.as_view(),
         name="issue-status",
     ),
+    # Dashboard summary (role-specific, any logged-in user)
+    path(
+        "dashboard/summary/",
+        views.DashboardSummaryView.as_view(),
+        name="dashboard-summary",
+    ),
+    # Reports (ADMIN, PM)
+    path(
+        "reports/issue-summary/",
+        views.IssueReportView.as_view(),
+        name="report-issue-summary",
+    ),
+    path(
+        "reports/issue-summary/export/",
+        views.IssueReportExportView.as_view(),
+        name="report-issue-summary-export",
+    ),
 ]

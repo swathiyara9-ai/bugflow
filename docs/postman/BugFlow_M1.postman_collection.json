@@ -227,6 +227,106 @@
         "header": [{ "key": "Authorization", "value": "Bearer {{pmToken}}" }],
         "url": { "raw": "{{baseUrl}}/issues/{{issueId}}/", "host": ["{{baseUrl}}"], "path": ["issues", "{{issueId}}", ""] }
       }
+    },
+    {
+      "name": "Issue List - search by title or ID (Admin)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/issues/?search=payment",
+          "host": ["{{baseUrl}}"],
+          "path": ["issues"],
+          "query": [{ "key": "search", "value": "payment", "description": "matches title or issue_id, case-insensitive" }]
+        }
+      }
+    },
+    {
+      "name": "Issue List - filters and ordering (Admin)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/issues/?project={{projectId}}&status=Open&priority=P1&ordering=-created_date",
+          "host": ["{{baseUrl}}"],
+          "path": ["issues"],
+          "query": [
+            { "key": "project", "value": "{{projectId}}", "description": "exact project id; also accepts any of: issue_type, status, priority, severity, assigned_to, created_by (use \"me\" for yourself)" },
+            { "key": "status", "value": "Open" },
+            { "key": "priority", "value": "P1" },
+            { "key": "ordering", "value": "-created_date", "description": "created_date, updated_date, priority, issue_id; a leading - reverses" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Dashboard Summary (Admin)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+        "url": { "raw": "{{baseUrl}}/dashboard/summary/", "host": ["{{baseUrl}}"], "path": ["dashboard", "summary", ""] }
+      }
+    },
+    {
+      "name": "Dashboard Summary (Project Manager)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{pmToken}}" }],
+        "url": { "raw": "{{baseUrl}}/dashboard/summary/", "host": ["{{baseUrl}}"], "path": ["dashboard", "summary", ""] }
+      }
+    },
+    {
+      "name": "Dashboard Summary (Developer)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{devToken}}" }],
+        "url": { "raw": "{{baseUrl}}/dashboard/summary/", "host": ["{{baseUrl}}"], "path": ["dashboard", "summary", ""] }
+      }
+    },
+    {
+      "name": "Dashboard Summary (Tester)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{testerToken}}" }],
+        "url": { "raw": "{{baseUrl}}/dashboard/summary/", "host": ["{{baseUrl}}"], "path": ["dashboard", "summary", ""] }
+      }
+    },
+    {
+      "name": "Reports: Issue Summary (Admin)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+        "url": { "raw": "{{baseUrl}}/reports/issue-summary/", "host": ["{{baseUrl}}"], "path": ["reports", "issue-summary", ""] }
+      }
+    },
+    {
+      "name": "Reports: Issue Summary for a Project (PM)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{pmToken}}" }],
+        "url": {
+          "raw": "{{baseUrl}}/reports/issue-summary/?project={{projectId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["reports", "issue-summary"],
+          "query": [{ "key": "project", "value": "{{projectId}}", "description": "optional; a PM filtering by a project they do not manage gets an empty result" }]
+        }
+      }
+    },
+    {
+      "name": "Reports: Issue Summary CSV Export (Admin)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+        "url": { "raw": "{{baseUrl}}/reports/issue-summary/export/", "host": ["{{baseUrl}}"], "path": ["reports", "issue-summary", "export", ""] }
+      }
+    },
+    {
+      "name": "System Status (Admin)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+        "url": { "raw": "{{baseUrl}}/system/status/", "host": ["{{baseUrl}}"], "path": ["system", "status", ""] }
+      }
     }
   ]
 }

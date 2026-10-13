@@ -12,6 +12,8 @@ from . import views
 urlpatterns = [
     # Public health check
     path("health/", views.health_check, name="health-check"),
+    # Database / system status (ADMIN only)
+    path("system/status/", views.system_status, name="system-status"),
     # Auth + user management (accounts app)
     path("", include("accounts.urls")),
     # Issues + workflow states (issues app)

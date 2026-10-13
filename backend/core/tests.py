@@ -7,6 +7,9 @@ status breakdown, FK integrity, duplicate_of validity, and unassigned issues.
 
 from django.core.management import call_command
 from django.test import TestCase
+from django.urls import reverse
+from rest_framework import status
+from rest_framework.test import APITestCase
 
 from accounts.models import User
 from issues.models import Issue, WorkflowState
@@ -131,3 +134,75 @@ class ImportDatasetTests(TestCase):
                 "Open",
                 f"{issue.issue_id} is unassigned but status is '{issue.status_id}', expected 'Open'",
             )
+
+
+class SystemStatusTests(APITestCase):
+    """
+    Phase 4.1 – GET /api/system/status/ (ADMIN only).
+
+    The answer may show WHERE the database lives, but never a password or
+    any other secret (rules.md section 5).
+    """
+
+    PW = "Sup3rSecret!Pass"
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.admin = User.objects.create_user(
+            email="sys-admin@example.org", password=cls.PW,
+            display_name="Sys Admin", role="ADMIN",
+        )
+        cls.pm = User.objects.create_user(
+            email="sys-pm@example.org", password=cls.PW,
+            display_name="Sys PM", role="PROJECT_MANAGER",
+        )
+        cls.dev = User.objects.create_user(
+            email="sys-dev@example.org", password=cls.PW,
+            display_name="Sys Dev", role="DEVELOPER",
+        )
+        cls.tester = User.objects.create_user(
+            email="sys-tester@example.org", password=cls.PW,
+            display_name="Sys Tester", role="TESTER",
+        )
+
+    def login(self, user):
+        res = self.client.post(
+            reverse("login"), {"email": user.email, "password": self.PW}, format="json"
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {res.data['access']}")
+
+    def test_admin_200_with_expected_fields(self):
+        self.login(self.admin)
+        res = self.client.get(reverse("system-status"))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["database_type"], "PostgreSQL")
+        self.assertEqual(res.data["application_status"], "running")
+        for key in ("database_name", "database_user", "host", "port", "application_port"):
+            self.assertIn(key, res.data)
+        # The application port is the port THIS request came in on.
+        self.assertEqual(
+            str(res.data["application_port"]), str(res.wsgi_request.get_port())
+        )
+
+    def test_non_admin_roles_get_403(self):
+        for user in (self.pm, self.dev, self.tester):
+            with self.subTest(role=user.role):
+                self.client.credentials()          # drop the previous token
+                self.login(user)
+                res = self.client.get(reverse("system-status"))
+                self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_without_token_401(self):
+        res = self.client.get(reverse("system-status"))
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_response_never_contains_a_password(self):
+        self.login(self.admin)
+        res = self.client.get(reverse("system-status"))
+        # "password" must not appear anywhere in the raw response body ...
+        self.assertNotIn("password", res.content.decode().lower())
+        # ... and no key may be named like a secret.
+        for key in res.data:
+            self.assertNotIn("password", key.lower())
+            self.assertNotIn("secret", key.lower())
+

@@ -3,15 +3,19 @@
  *   /login, /register, /login-success : public
  *   /dashboard, /issues...            : protected, inside the shared Layout
  *                                       (sidebar + top bar; Phase 3.3)
+ *   Phase 4.2/4.4 added: /projects (all), /users + /database (ADMIN),
+ *   /reports (ADMIN, PM), /my-issues (DEVELOPER), /reported-issues and
+ *   /my-tests (TESTER), /coming-soon (Sprints / Comments / Settings).
+ *   A wrong role sees the existing "not allowed" page (RoleRoute).
  *   /                                 : send to /dashboard if logged in, else /login
  */
 
 import { Navigate, Route, Routes } from 'react-router-dom'
 import ProtectedRoute from './auth/ProtectedRoute'
+import RoleRoute from './auth/RoleRoute'
 import { useAuth } from './auth/AuthContext'
 import ErrorBoundary from './components/ErrorBoundary'
 import Layout from './components/Layout'
-import NotAllowed from './components/NotAllowed'
 import Login from './pages/Login'
 import Register from './pages/Register'
 import LoginSuccess from './pages/LoginSuccess'
@@ -19,6 +23,14 @@ import Dashboard from './pages/Dashboard'
 import Issues from './pages/Issues'
 import IssueForm from './pages/IssueForm'
 import IssueDetails from './pages/IssueDetails'
+import Projects from './pages/Projects'
+import Users from './pages/Users'
+import MyIssues from './pages/MyIssues'
+import ReportedIssues from './pages/ReportedIssues'
+import MyTests from './pages/MyTests'
+import Reports from './pages/Reports'
+import Database from './pages/Database'
+import ComingSoon from './pages/ComingSoon'
 
 function RootRedirect() {
   const { isAuthenticated, loading } = useAuth()
@@ -30,10 +42,11 @@ function RootRedirect() {
 // (a DEVELOPER typing the URL) gets the clear "not allowed" page, never a
 // blank screen. The API would answer 403 on the POST too (real security).
 function CreateIssueRoute() {
-  const { user } = useAuth()
-  const canCreate =
-    user.role === 'ADMIN' || user.role === 'PROJECT_MANAGER' || user.role === 'TESTER'
-  return canCreate ? <IssueForm mode="new" /> : <NotAllowed />
+  return (
+    <RoleRoute roles={['ADMIN', 'PROJECT_MANAGER', 'TESTER']}>
+      <IssueForm mode="new" />
+    </RoleRoute>
+  )
 }
 
 export default function App() {
@@ -59,6 +72,56 @@ export default function App() {
           <Route path="/issues/new" element={<CreateIssueRoute />} />
           <Route path="/issues/:id" element={<IssueDetails />} />
           <Route path="/issues/:id/edit" element={<IssueForm mode="edit" />} />
+          <Route path="/projects" element={<Projects />} />
+          <Route
+            path="/users"
+            element={
+              <RoleRoute roles={['ADMIN']}>
+                <Users />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/reports"
+            element={
+              <RoleRoute roles={['ADMIN', 'PROJECT_MANAGER']}>
+                <Reports />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/database"
+            element={
+              <RoleRoute roles={['ADMIN']}>
+                <Database />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/my-issues"
+            element={
+              <RoleRoute roles={['DEVELOPER']}>
+                <MyIssues />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/reported-issues"
+            element={
+              <RoleRoute roles={['TESTER']}>
+                <ReportedIssues />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/my-tests"
+            element={
+              <RoleRoute roles={['TESTER']}>
+                <MyTests />
+              </RoleRoute>
+            }
+          />
+          <Route path="/coming-soon" element={<ComingSoon />} />
         </Route>
         {/* Unknown URL -> back to the root redirect */}
         <Route path="*" element={<Navigate to="/" replace />} />

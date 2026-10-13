@@ -1,22 +1,32 @@
 """
 Views for the issues app (architecture.md section 6, prd.md section 5 matrix).
 
-- GET  /api/issues/            list (scoped by role), paginated, select_related
+- GET  /api/issues/            list (scoped by role), paginated, select_related,
+                               with Phase 4.1 search / filters / ordering
 - POST /api/issues/            create (ADMIN, PM, TESTER)
 - GET  /api/issues/{id}/       detail (DEVELOPER only their own; others 404)
 - PATCH /api/issues/{id}/      edit (ADMIN/PM any; TESTER own only; not DEVELOPER)
 - DELETE /api/issues/{id}/     delete (ADMIN, PM)
 - POST /api/issues/{id}/assign/  assign (ADMIN, PM)
 - POST /api/issues/{id}/status/  change status (per can_change_status)
+- GET  /api/dashboard/summary/   role-specific dashboard data (any logged-in user)
+- GET  /api/reports/issue-summary/         totals + 50 newest rows (ADMIN, PM)
+- GET  /api/reports/issue-summary/export/  the same rows as a CSV file (ADMIN, PM)
 
 The status rule lives in issues/services.py (one place). The queryset scoping
-for DEVELOPER lives in get_queryset so every endpoint respects it.
+for DEVELOPER lives in get_queryset so every endpoint respects it. The
+aggregated numbers for the dashboard/reports live in issues/analytics.py.
 """
 
+import csv
+import io
 from datetime import date
 
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
+from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import generics, status
+from rest_framework.filters import OrderingFilter, SearchFilter
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -24,6 +34,15 @@ from rest_framework.views import APIView
 from accounts.models import User
 from core.permissions import IsAdminOrPM, IsTester, OrPermission
 
+from .analytics import (
+    MAX_REPORT_ROWS,
+    counts_by_status,
+    counts_by_type,
+    dashboard_summary,
+    report_queryset,
+    report_rows,
+)
+from .filters import IssueFilterSet
 from .models import Issue, WorkflowState
 from .serializers import IssueSerializer, WorkflowStateSerializer
 from .services import can_change_status, create_issue_with_next_id
@@ -55,8 +74,18 @@ class IssueListCreateView(generics.ListCreateAPIView):
     serializer_class = IssueSerializer
     permission_classes = [IsAuthenticated]
 
+    # --- Phase 4.1: server-side search, exact filters and ordering ---
+    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
+    filterset_class = IssueFilterSet  # project, issue_type, status, priority,
+    #                                  severity, assigned_to, created_by ("me" ok)
+    search_fields = ["title", "issue_id"]  # ?search= -> title OR issue_id, icontains
+    ordering_fields = ["created_date", "updated_date", "priority", "issue_id"]
+    ordering = ["-created_date", "issue_id"]  # default stays newest first
+
     def get_queryset(self):
-        # Newest first, scoped by role.
+        # Newest first, scoped by role (filters/search are applied ON TOP of
+        # this scoped queryset, so a DEVELOPER can never see other people's
+        # issues through a filter).
         return _scoped_queryset(self.request.user).order_by("-created_date", "issue_id")
 
     def get_permissions(self):
@@ -206,4 +235,94 @@ class IssueStatusView(APIView):
         issue.updated_date = date.today()
         issue.save()
         return Response(IssueSerializer(issue).data, status=status.HTTP_200_OK)
+
+
+# ---------------------------------------------------------------------------
+# Phase 4.1: dashboard, reports and CSV export
+# ---------------------------------------------------------------------------
+
+class DashboardSummaryView(APIView):
+    """GET /api/dashboard/summary/ — role-specific data (any logged-in user).
+
+    The numbers and lists are built by issues/analytics.py with database
+    aggregation, one query each (never a Python loop over all issues).
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(dashboard_summary(request.user))
+
+
+# The CSV columns are the same fields as the JSON "rows" of the report.
+REPORT_CSV_COLUMNS = [
+    "issue_id",
+    "title",
+    "issue_type",
+    "priority",
+    "status",
+    "assigned_to_name",
+    "created_date",
+]
+
+
+def _csv_safe(value):
+    """Make one CSV cell safe to open in Excel (CSV injection protection).
+
+    A cell starting with =, +, - or @ would be treated as a FORMULA by
+    spreadsheet programs, so we prefix it with a single quote and it is
+    shown as plain text instead (phase 4.1 requirement).
+    """
+    if value is None:
+        return ""
+    text = str(value)
+    if text[:1] in ("=", "+", "-", "@"):
+        return "'" + text
+    return text
+
+
+class IssueReportView(APIView):
+    """GET /api/reports/issue-summary/ — totals + the 50 newest rows (ADMIN, PM).
+
+    Optional ?project=<project_id>. A PM filtering by a project they do not
+    manage gets an empty result (scoping lives in analytics.report_queryset).
+    """
+
+    permission_classes = [IsAuthenticated, IsAdminOrPM]
+
+    def get(self, request):
+        project = request.query_params.get("project") or None
+        qs = report_queryset(request.user, project)
+        return Response(
+            {
+                "total": qs.count(),
+                "by_type": counts_by_type(qs),
+                "by_status": counts_by_status(qs),
+                "rows": report_rows(qs, limit=MAX_REPORT_ROWS),
+            }
+        )
+
+
+class IssueReportExportView(APIView):
+    """GET /api/reports/issue-summary/export/ — the same rows as a CSV download
+    (same roles and filters as the report above, but ALL matching rows)."""
+
+    permission_classes = [IsAuthenticated, IsAdminOrPM]
+
+    def get(self, request):
+        project = request.query_params.get("project") or None
+        rows = report_rows(report_queryset(request.user, project))  # no limit
+
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        writer.writerow(REPORT_CSV_COLUMNS)
+        for row in rows:
+            writer.writerow([_csv_safe(row[column]) for column in REPORT_CSV_COLUMNS])
+
+        # A plain Django response: text/csv + a download filename, so the
+        # browser saves the file instead of showing JSON.
+        response = HttpResponse(buffer.getvalue(), content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="bugflow-issue-summary.csv"'
+        return response
+
 
