@@ -33,8 +33,13 @@ def make_user(email, role, is_active=True):
     )
 
 
-class IssueAPITests(APITestCase):
-    """Shared fixture + helpers for issue endpoints."""
+class IssueTestFixture:
+    """Shared fixture + helpers for issue endpoint tests (no TestCase base).
+
+    IssueAPITests and the Phase 5.1 audit classes all mix this in, so each
+    class only runs its OWN test_ methods (subclassing IssueAPITests would
+    re-run all 47 parent tests inside every audit class).
+    """
 
     @classmethod
     def setUpTestData(cls):
@@ -114,6 +119,22 @@ class IssueAPITests(APITestCase):
         self._local_counter["n"] += 1
         return f"BUG-9{self._local_counter['n']:04d}"
 
+    # --- status-workflow helpers (used by the Phase 3.2 tests + audit) ---
+
+    def _set_status(self, issue, state):
+        Issue.objects.filter(issue_id=issue.issue_id).update(status=state)
+
+    def _status(self, user, issue, new_status):
+        self.login(user)
+        return self.client.post(
+            reverse("issue-status", args=[issue.issue_id]),
+            {"status": new_status},
+            format="json",
+        )
+
+
+class IssueAPITests(IssueTestFixture, APITestCase):
+    """Phase 3.1/3.2 – issue CRUD, assignment and status workflow."""
 
     # ------------------------------------------------------------------
     # CREATE
@@ -454,17 +475,6 @@ class IssueAPITests(APITestCase):
     # ------------------------------------------------------------------
     # PHASE 3.2 – STATUS WORKFLOW
     # ------------------------------------------------------------------
-
-    def _set_status(self, issue, state):
-        Issue.objects.filter(issue_id=issue.issue_id).update(status=state)
-
-    def _status(self, user, issue, new_status):
-        self.login(user)
-        return self.client.post(
-            reverse("issue-status", args=[issue.issue_id]),
-            {"status": new_status},
-            format="json",
-        )
 
     # --- allowed transitions, per role ---
 
@@ -1196,5 +1206,111 @@ class ReportCSVTests(Phase41Data):
         for n, marker in enumerate(markers, start=1):
             with self.subTest(marker=marker):
                 self.assertEqual(titles[f"BUG-9{n:04d}"], "'" + marker)
+
+
+# ==========================================================================
+# Phase 5.1 – test-coverage audit additions (no app code changed).
+# ==========================================================================
+
+
+class IssueAuditTests(IssueTestFixture, APITestCase):
+    """ISS-08, ROLE-16-setup, SEC-01, SEC-04, SEC-05 – small API gap-fillers."""
+
+    def test_create_ignores_client_sent_status_and_starts_open(self):
+        # ISS-08: sending status="Closed" must still create an Open issue.
+        self.login(self.tester)
+        payload = self.valid_payload(status="Closed")
+        res = self.client.post(reverse("issue-list-create"), payload, format="json")
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data["status"], "Open")
+        issue = Issue.objects.get(issue_id=res.data["issue_id"])
+        self.assertEqual(issue.status.state_name, "Open")
+
+    def test_delete_missing_issue_404(self):
+        # ISS-18 (DELETE variant): deleting a missing id is 404, not 500.
+        self.login(self.admin)
+        res = self.client.delete(reverse("issue-detail", args=["BUG-99999"]))
+        self.assertEqual(res.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_tester_assign_gets_403(self):
+        # ROLE-09 (tester half): a tester calling /assign/ gets 403.
+        issue = self.make_issue()
+        self.login(self.tester)
+        res = self.client.post(
+            reverse("issue-assign", args=[issue.issue_id]),
+            {"assigned_to": self.dev.user_id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_issue_detail_never_exposes_password(self):
+        # SEC-01 (issue half): assignee/creator blocks carry names, never passwords.
+        issue = self.make_issue(assigned_to=self.dev)
+        self.login(self.admin)
+        res = self.client.get(reverse("issue-detail", args=[issue.issue_id]))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertNotIn("password", res.data)
+        for key, value in res.data.items():
+            if isinstance(value, dict):
+                self.assertNotIn("password", value, f"nested '{key}' leaks a password")
+
+    def test_search_with_sql_injection_text_is_safe(self):
+        # SEC-04: a hostile ?search= is just a string – 200 with a list, never 500.
+        self.make_issue(title="Payment fails on checkout")
+        self.login(self.admin)
+        res = self.client.get(reverse("issue-list-create") + "?search=' OR 1=1 --")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIn("count", res.data)
+        self.assertIn("results", res.data)
+
+    def test_script_in_title_is_stored_as_plain_text(self):
+        # SEC-05 (API half): a script-looking title is stored and returned
+        # unchanged as data; there is no execution at the API layer.
+        # (The browser proves "no popup" – see the MANUAL list in test-results.)
+        self.login(self.tester)
+        payload = self.valid_payload(title="<script>alert(1)</script>")
+        res = self.client.post(reverse("issue-list-create"), payload, format="json")
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data["title"], "<script>alert(1)</script>")
+        self.login(self.admin)
+        detail = self.client.get(reverse("issue-detail", args=[res.data["issue_id"]]))
+        self.assertEqual(detail.data["title"], "<script>alert(1)</script>")
+
+
+class IssueWorkflowAuditTests(IssueTestFixture, APITestCase):
+    """STAT-13(admin half), STAT-14, STAT-16, STAT-17-name, STAT-19-admin."""
+
+    def test_admin_resolved_to_closed_ok(self):
+        # STAT-13 also holds for an ADMIN (PM is covered by test_pm_resolved_to_closed_ok).
+        issue = self.make_issue()
+        self._set_status(issue, self.st_res)
+        res = self._status(self.admin, issue, "Closed")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["status"], "Closed")
+
+    def test_developer_and_tester_cannot_close_issues(self):
+        # STAT-14: Resolved -> Closed is ADMIN/PM only; both others get 403.
+        for user in (self.dev, self.tester):
+            self.client.credentials()
+            issue = self.make_issue(assigned_to=self.dev)
+            self._set_status(issue, self.st_res)
+            res = self._status(user, issue, "Closed")
+            self.assertEqual(
+                res.status_code, status.HTTP_403_FORBIDDEN, f"{user.role} must not close"
+            )
+
+    def test_open_to_closed_400(self):
+        # STAT-16: even an ADMIN cannot jump Open -> Closed.
+        issue = self.make_issue()  # Open
+        res = self._status(self.admin, issue, "Closed")
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_closed_to_open_400(self):
+        # STAT-17: Closed is final – Closed -> Open is 400 with a clear message.
+        issue = self.make_issue()
+        self._set_status(issue, self.st_closed)
+        res = self._status(self.admin, issue, "Open")
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("detail", res.data)
 
 

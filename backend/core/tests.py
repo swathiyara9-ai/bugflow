@@ -206,3 +206,19 @@ class SystemStatusTests(APITestCase):
             self.assertNotIn("password", key.lower())
             self.assertNotIn("secret", key.lower())
 
+
+# ==========================================================================
+# Phase 5.1 – test-coverage audit additions (no app code changed).
+# Small, single-purpose API tests that close gaps found when mapping every
+# case ID in docs/test-cases.md to the existing backend tests.
+# ==========================================================================
+
+
+class HealthCheckTests(APITestCase):
+    """DB-01 / SYS-05 – GET /api/health/ is public and checks the database."""
+
+    def test_health_without_token_200(self):
+        res = self.client.get(reverse("health-check"))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data, {"status": "ok", "database": "connected"})
+

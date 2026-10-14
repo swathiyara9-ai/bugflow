@@ -215,6 +215,46 @@ class AuthTests(APITestCase):
         self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
 
 
+# ==========================================================================
+# Phase 5.1 – test-coverage audit additions (no app code changed).
+# ==========================================================================
+
+
+class AuthAuditTests(APITestCase):
+    """AUTH-12, SEC-01 – login validation and no-password-leak checks."""
+
+    def setUp(self):
+        self.login_url = reverse("login")
+        self.me_url = reverse("me")
+        self.users_url = reverse("user-list-create")
+        self.admin = make_user("audit-admin@example.org", "ADMIN")
+
+    def test_login_empty_fields_rejected_without_tokens(self):
+        # AUTH-12: empty email/password must fail; no tokens may be issued.
+        # NOTE: the API answers 401 here (authenticate() cannot tell an empty
+        # login from a wrong one) — the "400 / form validation" wording in
+        # test-cases.md describes the expected frontend behaviour.
+        for payload in (
+            {"email": "", "password": ""},
+            {"email": "", "password": STRONG_PASSWORD},
+            {"email": "audit-admin@example.org", "password": ""},
+        ):
+            with self.subTest(payload={k: ("<blank>" if not v else v) for k, v in payload.items()}):
+                res = self.client.post(self.login_url, payload, format="json")
+                self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+                self.assertNotIn("access", res.data)
+                self.assertNotIn("refresh", res.data)
+
+    def test_user_list_and_me_never_expose_password(self):
+        # SEC-01: the users list and /me must not contain a password field.
+        login(self.client, self.admin.email)
+        for res in (self.client.get(self.users_url), self.client.get(self.me_url)):
+            self.assertEqual(res.status_code, status.HTTP_200_OK)
+            body = res.data["results"] if "results" in res.data else [res.data]
+            for row in body:
+                self.assertNotIn("password", row)
+
+
 def login(client, email, password=STRONG_PASSWORD):
     """Log in and set the Bearer token on the test client. Returns the response."""
     res = client.post(

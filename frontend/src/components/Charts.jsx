@@ -15,6 +15,7 @@ import {
   Bar,
   BarChart,
   Cell,
+  Label,
   Legend,
   Pie,
   PieChart,
@@ -39,11 +40,18 @@ const TYPE_COLORS = ['#2563eb', '#8b5cf6', '#f97316', '#0ea5e9', '#64748b']
 /*
  * DonutChart — data is [{name, value}]; `total` is drawn in the middle.
  * With a total of 0 we show an empty note instead of an empty ring.
+ *
+ * The total lives INSIDE the <Pie> as a recharts <Label position="center">,
+ * so it sits exactly on the ring's own center point: the legend sits to the
+ * right of the pie, so a CSS overlay centered on the whole wrapper drifts
+ * right with long labels (that was the bug). The small "Total" caption is a
+ * second centered label stacked just below the number.
  */
 export function DonutChart({ data, total, height = 260 }) {
   if (!total) {
     return <div className="empty-state chart-empty">Nothing to chart yet</div>
   }
+  const totalText = String(total)
   return (
     <div className="donut-wrap" style={{ height }}>
       <ResponsiveContainer width="100%" height="100%">
@@ -59,13 +67,24 @@ export function DonutChart({ data, total, height = 260 }) {
             {data.map((entry, index) => (
               <Cell key={entry.name} fill={STATUS_COLORS[entry.name] || TYPE_COLORS[index % TYPE_COLORS.length]} />
             ))}
+            {/* Number + caption, stacked around the pie's own center. */}
+            <Label
+              value={totalText}
+              position="center"
+              dy={-10}
+              style={{ fontSize: totalText.length > 3 ? 24 : 30, fontWeight: 800, fill: '#0f2244' }}
+            />
+            <Label
+              value="Total"
+              position="center"
+              dy={16}
+              style={{ fontSize: 13, fontWeight: 600, fill: '#6b7280' }}
+            />
           </Pie>
           <Tooltip />
           <Legend layout="vertical" verticalAlign="middle" align="right" wrapperStyle={{ fontSize: 13 }} />
         </PieChart>
       </ResponsiveContainer>
-      {/* The total in the middle of the ring. */}
-      <div className="donut-center">{total}</div>
     </div>
   )
 }

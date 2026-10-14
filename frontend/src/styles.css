@@ -251,9 +251,8 @@ a.stat-card:hover { border-color: var(--blue); }
 .clear-link { font-size: 14px; color: var(--blue); text-decoration: none; }
 .clear-link:hover { text-decoration: underline; }
 
-/* --- Donut chart with the total in the middle --- */
+/* --- Donut chart (the total is drawn inside the Pie via recharts <Label>) --- */
 .donut-wrap { position: relative; }
-.donut-center { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 30px; font-weight: 800; color: var(--navy); pointer-events: none; }
 .chart-empty { border: none; box-shadow: none; padding: 48px 20px; }
 
 /* --- Reports controls (project filter + Export CSV) --- */
