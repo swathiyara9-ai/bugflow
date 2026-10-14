@@ -74,14 +74,18 @@ export default function IssuesTable({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchText])
 
-  // Change one filter in the URL; any change resets to page 1.
+  // Change filters or the page in the URL. A FILTER/search change resets to
+  // page 1 — UNLESS the change is a page click itself. The old code deleted
+  // ?page= on every call, including Next/Previous clicks, so the page never
+  // stuck (that was the bug: the Next click's ?page=2 was wiped immediately).
   function updateParams(changes) {
     const params = new URLSearchParams(searchParams)
+    const isPageChange = Object.keys(changes).length === 1 && 'page' in changes
     Object.entries(changes).forEach(([key, value]) => {
       if (value) params.set(key, value)
       else params.delete(key)
     })
-    params.delete('page')
+    if (!isPageChange) params.delete('page')
     setSearchParams(params)
   }
 
