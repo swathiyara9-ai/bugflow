@@ -7,7 +7,12 @@ from . import views
 urlpatterns = [
     # Workflow states (status dropdown source)
     path("workflow-states/", views.WorkflowStateListView.as_view(), name="workflow-states"),
-    # Issue list + create
+    # Distinct module names for autocomplete (any logged-in user)
+    path(
+        "issues/modules/",
+        views.IssueModulesView.as_view(),
+        name="issue-modules",
+    ),
     path("issues/", views.IssueListCreateView.as_view(), name="issue-list-create"),
     # Issue detail: retrieve / patch / delete
     path("issues/<str:issue_id>/", views.IssueDetailView.as_view(), name="issue-detail"),

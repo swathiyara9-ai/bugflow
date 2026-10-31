@@ -18,8 +18,14 @@ from projects.models import Project
 
 from .models import Issue, WorkflowState
 
-# Priority code -> human label (prd.md section 6). Stored value stays P0-P3.
-PRIORITY_LABELS = {"P0": "Critical", "P1": "High", "P2": "Medium", "P3": "Low"}
+# Priority code -> human label (prd.md section 6). Stored value is now P1-P4.
+PRIORITY_LABELS = {"P1": "Critical", "P2": "High", "P3": "Medium", "P4": "Low"}
+PRIORITY_MEANINGS = {
+    "P1": "Fix immediately",
+    "P2": "Fix soon",
+    "P3": "Fix when possible",
+    "P4": "Low priority",
+}
 
 
 class WorkflowStateSerializer(serializers.ModelSerializer):
@@ -35,8 +41,12 @@ class IssueSerializer(serializers.ModelSerializer):
     created_by_name = serializers.CharField(source="created_by.display_name", read_only=True)
     status = serializers.CharField(source="status.state_name", read_only=True)
     priority_label = serializers.SerializerMethodField()
+    priority_meaning = serializers.SerializerMethodField()
     # assigned_to can be null, so we build the name with a method (safe for None).
     assigned_to_name = serializers.SerializerMethodField()
+    # "module" is a read/write alias of the DB column "component".
+    # module wins when both are sent (it is declared after component).
+    module = serializers.CharField(source="component", required=False, allow_blank=True, max_length=100)
 
     class Meta:
         model = Issue
@@ -48,6 +58,7 @@ class IssueSerializer(serializers.ModelSerializer):
             "severity",
             "priority",
             "priority_label",
+            "priority_meaning",
             "status",
             "project",
             "project_name",
@@ -59,6 +70,7 @@ class IssueSerializer(serializers.ModelSerializer):
             "updated_date",
             "resolved_date",
             "component",
+            "module",
             "environment",
             "business_impact",
             "steps_to_reproduce",
@@ -78,6 +90,22 @@ class IssueSerializer(serializers.ModelSerializer):
 
     def get_priority_label(self, obj):
         return PRIORITY_LABELS.get(obj.priority, obj.priority)
+
+    def get_priority_meaning(self, obj):
+        return PRIORITY_MEANINGS.get(obj.priority, obj.priority)
+
+    def validate(self, attrs):
+        # module (component) required on create
+        if self.instance is None:
+            value = attrs.get("component", None)
+            if value is None or str(value).strip() == "":
+                raise serializers.ValidationError(
+                    {"module": ["This field is required."]}
+                )
+        # trim
+        if "component" in attrs and attrs["component"] is not None:
+            attrs["component"] = str(attrs["component"]).strip()
+        return attrs
 
     def get_assigned_to_name(self, obj):
         return obj.assigned_to.display_name if obj.assigned_to else None

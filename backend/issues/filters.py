@@ -26,8 +26,9 @@ class IssueFilterSet(django_filters.FilterSet):
     project = django_filters.CharFilter()        # project id, e.g. PRJ-001
     issue_type = django_filters.CharFilter()     # e.g. Bug
     status = django_filters.CharFilter()         # state name, e.g. Open
-    priority = django_filters.CharFilter()       # P0..P3
+    priority = django_filters.CharFilter()       # P1..P4
     severity = django_filters.CharFilter()       # Critical..Low
+    module = django_filters.CharFilter(field_name="component", lookup_expr="icontains")
     assigned_to = django_filters.CharFilter(method="filter_user")
     created_by = django_filters.CharFilter(method="filter_user")
 
@@ -41,6 +42,7 @@ class IssueFilterSet(django_filters.FilterSet):
             "status",
             "priority",
             "severity",
+            "module",
             "assigned_to",
             "created_by",
         ]

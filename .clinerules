@@ -9,3 +9,9 @@ After every phase (or chunk of phases), create docs/phase-notes/phase-<number>.m
 
 Never run commands that create, change or delete data in the real database (no shell scripts, no API calls with real tokens, no direct SQL). Verify only with python manage.py test, which uses a temporary database.
 If you ever do need to change real data, tell me first and wait for my approval.
+
+Milestone 2 is in progress. Also read docs/milestone2/prd.md, architecture.md and rules.md before any task. Phases are in docs/milestone2/phases.md.
+
+Never run migrate on the real database unless the phase says so and I have confirmed the backup. Show the migration plan before writing a migration.
+
+All Milestone 1 behavior must keep working; run the full test suite at every checkpoint.

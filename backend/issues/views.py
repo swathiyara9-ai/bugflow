@@ -241,6 +241,22 @@ class IssueStatusView(APIView):
 # Phase 4.1: dashboard, reports and CSV export
 # ---------------------------------------------------------------------------
 
+class IssueModulesView(APIView):
+    """GET /api/issues/modules/ — sorted distinct module names (any logged-in user)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        project = request.query_params.get("project") or None
+        qs = _scoped_queryset(request.user)
+        if project:
+            qs = qs.filter(project=project)
+        modules = sorted(
+            {m for m in qs.values_list("component", flat=True) if m and str(m).strip()}
+        )
+        return Response(modules)
+
+
 class DashboardSummaryView(APIView):
     """GET /api/dashboard/summary/ — role-specific data (any logged-in user).
 

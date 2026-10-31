@@ -10,9 +10,13 @@ import csv
 import io
 from datetime import date
 
+from django.apps import apps
 from django.contrib.auth import get_user_model
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
 from django.urls import reverse
 from rest_framework import status
+from django.test import TestCase
 from rest_framework.test import APITestCase
 
 from issues.models import Issue, WorkflowState
@@ -91,6 +95,7 @@ class IssueTestFixture:
             "severity": "High",
             "priority": "P1",
             "project": "PRJ-001",
+            "module": "Checkout",
         }
         data.update(over)
         return data
@@ -146,7 +151,7 @@ class IssueAPITests(IssueTestFixture, APITestCase):
         self.assertEqual(res.status_code, status.HTTP_201_CREATED)
         self.assertEqual(res.data["status"], "Open")            # starts Open
         self.assertEqual(res.data["created_by_name"], "Tester")  # created_by = me
-        self.assertEqual(res.data["priority_label"], "High")     # P1 -> High
+        self.assertEqual(res.data["priority_label"], "Critical")     # P1 -> Critical
         self.assertTrue(res.data["issue_id"].startswith("BUG-"))
 
     def test_create_as_admin_and_pm_ok(self):
@@ -257,12 +262,12 @@ class IssueAPITests(IssueTestFixture, APITestCase):
         self.login(self.admin)
         res = self.client.patch(
             reverse("issue-detail", args=[issue.issue_id]),
-            {"title": "New title", "priority": "P0"},
+            {"title": "New title", "priority": "P1"},
             format="json",
         )
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertEqual(res.data["title"], "New title")
-        self.assertEqual(res.data["priority"], "P0")
+        self.assertEqual(res.data["priority"], "P1")
         self.assertEqual(res.data["priority_label"], "Critical")
         # updated_date is stamped to today on edit (was 2020-01-01 before).
         self.assertEqual(res.data["updated_date"], date.today().isoformat())
@@ -574,14 +579,14 @@ class Phase41Data(APITestCase):
     Shared fixture for every Phase 4.1 test (8 issues, known numbers):
 
         id          project  status        type             pri  assg   creator  day
-        BUG-00001   PRJ-001  Open          Bug              P0   dev    tester   1
-        BUG-00002   PRJ-001  In Progress   Bug              P1   dev    tester   2
-        BUG-00003   PRJ-001  Testing       Enhancement      P2   dev2   tester2  3
-        BUG-00004   PRJ-001  Open          Feature Request  P3   -      pm       4
-        BUG-00005   PRJ-002  Resolved      Bug              P1   dev    tester   5
-        BUG-00006   PRJ-002  Closed        Support Ticket   P2   dev2   tester2  6
-        BUG-00007   PRJ-003  Open          Technical Debt   P0   dev2   tester   7
-        BUG-00008   PRJ-003  In Progress   Bug              P1   dev    tester2  8
+        BUG-00001   PRJ-001  Open          Bug              P1   dev    tester   1
+        BUG-00002   PRJ-001  In Progress   Bug              P2   dev    tester   2
+        BUG-00003   PRJ-001  Testing       Enhancement      P3   dev2   tester2  3
+        BUG-00004   PRJ-001  Open          Feature Request  P4   -      pm       4
+        BUG-00005   PRJ-002  Resolved      Bug              P2   dev    tester   5
+        BUG-00006   PRJ-002  Closed        Support Ticket   P3   dev2   tester2  6
+        BUG-00007   PRJ-003  Open          Technical Debt   P1   dev2   tester   7
+        BUG-00008   PRJ-003  In Progress   Bug              P2   dev    tester2  8
 
     Totals: 8 issues – Open 3, In Progress 2, Testing 1, Resolved 1, Closed 1.
     By type: Bug 4, the other four types 1 each.
@@ -643,21 +648,21 @@ class Phase41Data(APITestCase):
         }
         rows = [
             ("BUG-00001", "Payment gateway timeout", "PRJ-001", "Open", "Bug",
-             "Critical", "P0", "dev", "tester", 1),
+             "Critical", "P1", "dev", "tester", 1),
             ("BUG-00002", "Checkout button does nothing", "PRJ-001", "In Progress", "Bug",
-             "High", "P1", "dev", "tester", 2),
+             "High", "P2", "dev", "tester", 2),
             ("BUG-00003", "Add dark mode toggle", "PRJ-001", "Testing", "Enhancement",
-             "Medium", "P2", "dev2", "tester2", 3),
+             "Medium", "P3", "dev2", "tester2", 3),
             ("BUG-00004", "Search results are slow", "PRJ-001", "Open", "Feature Request",
-             "Low", "P3", None, "pm", 4),
+             "Low", "P4", None, "pm", 4),
             ("BUG-00005", "Payment page crashes on save", "PRJ-002", "Resolved", "Bug",
-             "High", "P1", "dev", "tester", 5),
+             "High", "P2", "dev", "tester", 5),
             ("BUG-00006", "Contact form rejects valid email", "PRJ-002", "Closed",
-             "Support Ticket", "Medium", "P2", "dev2", "tester2", 6),
+             "Support Ticket", "Medium", "P3", "dev2", "tester2", 6),
             ("BUG-00007", "Database index missing", "PRJ-003", "Open", "Technical Debt",
-             "Low", "P0", "dev2", "tester", 7),
+             "Low", "P1", "dev2", "tester", 7),
             ("BUG-00008", "Login fails with space in email", "PRJ-003", "In Progress", "Bug",
-             "Critical", "P1", "dev", "tester2", 8),
+             "Critical", "P2", "dev", "tester2", 8),
         ]
         for issue_id, title, project_id, state, itype, severity, priority, assg, creator, day in rows:
             Issue.objects.create(
@@ -715,8 +720,8 @@ class IssueFilterTests(Phase41Data):
         self.assertEqual(self.count_of(self.admin, "?status=Closed"), 1)
 
     def test_filter_priority(self):
-        self.assertEqual(self.count_of(self.admin, "?priority=P0"), 2)
-        self.assertEqual(self.count_of(self.admin, "?priority=P1"), 3)
+        self.assertEqual(self.count_of(self.admin, "?priority=P1"), 2)
+        self.assertEqual(self.count_of(self.admin, "?priority=P2"), 3)
 
     def test_filter_severity(self):
         self.assertEqual(self.count_of(self.admin, "?severity=Critical"), 2)  # 00001, 00008
@@ -778,7 +783,7 @@ class IssueFilterTests(Phase41Data):
         self.login(self.admin)
         res = self.client.get(reverse("issue-list-create") + "?ordering=priority")
         priorities = [row["priority"] for row in res.data["results"]]
-        self.assertEqual(priorities, ["P0", "P0", "P1", "P1", "P1", "P2", "P2", "P3"])
+        self.assertEqual(priorities, ["P1", "P1", "P2", "P2", "P2", "P3", "P3", "P4"])
 
     def test_ordering_issue_id(self):
         self.login(self.admin)
@@ -851,7 +856,7 @@ class DashboardSummaryTests(Phase41Data):
             set(first),
             {"issue_id", "title", "issue_type", "status", "priority", "priority_label"},
         )
-        self.assertEqual(first["priority"], "P1")
+        self.assertEqual(first["priority"], "P2")
         self.assertEqual(first["priority_label"], "High")
 
     def test_admin_recent_users_are_the_5_highest_ids(self):
@@ -1313,4 +1318,180 @@ class IssueWorkflowAuditTests(IssueTestFixture, APITestCase):
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("detail", res.data)
 
+
+# ==========================================================================
+# M2.1 - priority P1-P4, affected module, filters
+# ==========================================================================
+
+
+class IssueM21Tests(IssueTestFixture, APITestCase):
+    def test_priority_values_accepted_and_invalid_rejected(self):
+        self.login(self.tester)
+        for p in ("P1", "P2", "P3", "P4"):
+            res = self.client.post(
+                reverse("issue-list-create"),
+                self.valid_payload(priority=p),
+                format="json",
+            )
+            self.assertEqual(res.status_code, status.HTTP_201_CREATED, p)
+            self.assertEqual(res.data["priority"], p)
+        for p in ("P0", "P5"):
+            res = self.client.post(
+                reverse("issue-list-create"),
+                self.valid_payload(priority=p),
+                format="json",
+            )
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, p)
+
+    def test_priority_labels_and_meaning_in_serializer(self):
+        issue = self.make_issue(priority="P2", component="Checkout")
+        self.login(self.admin)
+        res = self.client.get(reverse("issue-detail", args=[issue.issue_id]))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["priority_label"], "High")
+        self.assertEqual(res.data["priority_meaning"], "Fix soon")
+
+    def test_module_required_on_create(self):
+        self.login(self.tester)
+        payload = self.valid_payload()
+        payload.pop("module", None)
+        payload.pop("component", None)
+        res = self.client.post(reverse("issue-list-create"), payload, format="json")
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        payload2 = self.valid_payload(module="")
+        res2 = self.client.post(reverse("issue-list-create"), payload2, format="json")
+        self.assertEqual(res2.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_module_alias_read_write(self):
+        self.login(self.tester)
+        res = self.client.post(
+            reverse("issue-list-create"),
+            self.valid_payload(module="Auth", component="Ignored"),
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data["module"], "Auth")
+        self.assertEqual(res.data["component"], "Auth")
+
+    def test_module_trimmed_and_max_length(self):
+        self.login(self.tester)
+        res = self.client.post(
+            reverse("issue-list-create"),
+            self.valid_payload(module="  Checkout  "),
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data["module"], "Checkout")
+        res2 = self.client.post(
+            reverse("issue-list-create"),
+            self.valid_payload(module="A" * 101),
+            format="json",
+        )
+        self.assertEqual(res2.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_module_filter_case_insensitive_contains(self):
+        self.make_issue(component="Checkout API")
+        self.make_issue(component="Auth")
+        self.login(self.admin)
+        res = self.client.get(reverse("issue-list-create") + "?module=check")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        names = [r["component"] for r in res.data["results"]]
+        self.assertTrue(all("checkout" in (n or "").lower() for n in names))
+        self.assertEqual(len(names), 1)
+
+    def test_modules_endpoint_sorted_distinct(self):
+        self.make_issue(component="Zeta")
+        self.make_issue(component="Alpha")
+        self.make_issue(component="Alpha")
+        self.login(self.admin)
+        res = self.client.get(reverse("issue-modules"))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data, ["Alpha", "Zeta"])
+
+    def test_modules_endpoint_scoping(self):
+        self.make_issue(component="SecretMod", assigned_to=self.dev)
+        self.make_issue(component="HiddenMod", assigned_to=self.dev2)
+        self.login(self.dev)
+        res = self.client.get(reverse("issue-modules"))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data, ["SecretMod"])
+
+    def test_environment_validation(self):
+        self.login(self.tester)
+        res = self.client.post(
+            reverse("issue-list-create"),
+            self.valid_payload(environment="Mars"),
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        res2 = self.client.post(
+            reverse("issue-list-create"),
+            self.valid_payload(environment="QA"),
+            format="json",
+        )
+        self.assertEqual(res2.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res2.data["environment"], "QA")
+
+    def test_business_impact_validation(self):
+        self.login(self.tester)
+        res = self.client.post(
+            reverse("issue-list-create"),
+            self.valid_payload(business_impact="Huge"),
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        res2 = self.client.post(
+            reverse("issue-list-create"),
+            self.valid_payload(business_impact="High"),
+            format="json",
+        )
+        self.assertEqual(res2.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res2.data["business_impact"], "High")
+
+class PriorityDataMigrationTests(TestCase):
+    def _migrate(self, target):
+        executor = MigrationExecutor(connection)
+        executor.migrate(target)
+
+    def test_forward_and_reverse(self):
+        self._migrate([("issues", "0002_alter_issue_created_date_alter_issue_updated_date")])
+        try:
+            from accounts.models import User
+            from issues.models import Issue, WorkflowState
+            from projects.models import Project
+
+            ws = WorkflowState.objects.create(
+                state_id="ST-01", state_name="Open", sequence=1, terminal=False
+            )
+            proj = Project.objects.create(
+                project_id="PRJ-001", project_name="P", description="",
+                created_date=date(2024, 1, 1), lifecycle_status="ACTIVE",
+            )
+            user = User.objects.create_user(
+                email="mig@example.org", password=PW, display_name="Mig",
+                role="TESTER",
+            )
+            for p in ("P0", "P1", "P2", "P3"):
+                Issue.objects.create(
+                    issue_id=f"BUG-{p}", title="t", description="d",
+                    issue_type="Bug", severity="Low", priority=p,
+                    status=ws, project=proj, created_by=user,
+                    created_date=date.today(), updated_date=date.today(),
+                )
+
+            self._migrate([("issues", "0003_alter_issue_environment_alter_issue_priority")])
+            Issue = apps.get_model("issues", "Issue")
+            self.assertEqual(Issue.objects.filter(priority="P1").count(), 1)
+            self.assertEqual(Issue.objects.filter(priority="P2").count(), 1)
+            self.assertEqual(Issue.objects.filter(priority="P3").count(), 1)
+            self.assertEqual(Issue.objects.filter(priority="P4").count(), 1)
+            self.assertEqual(Issue.objects.filter(priority="P0").count(), 0)
+
+            self._migrate([("issues", "0002_alter_issue_created_date_alter_issue_updated_date")])
+            Issue = apps.get_model("issues", "Issue")
+            for p in ("P0", "P1", "P2", "P3"):
+                self.assertEqual(Issue.objects.filter(priority=p).count(), 1)
+            self.assertEqual(Issue.objects.filter(priority="P4").count(), 0)
+        finally:
+            self._migrate([("issues", "0003_alter_issue_environment_alter_issue_priority")])
 

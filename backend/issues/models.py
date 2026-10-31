@@ -45,10 +45,16 @@ class Issue(models.Model):
         LOW = "Low", "Low"
 
     class Priority(models.TextChoices):
-        P0 = "P0", "P0"
         P1 = "P1", "P1"
         P2 = "P2", "P2"
         P3 = "P3", "P3"
+        P4 = "P4", "P4"
+
+    class Environment(models.TextChoices):
+        DEVELOPMENT = "Development", "Development"
+        QA = "QA", "QA"
+        STAGING = "Staging", "Staging"
+        PRODUCTION = "Production", "Production"
 
     class BusinessImpact(models.TextChoices):
         CRITICAL = "Critical", "Critical"
@@ -106,7 +112,12 @@ class Issue(models.Model):
 
     # --- optional detail fields ---
     component = models.CharField(max_length=100, null=True, blank=True)
-    environment = models.CharField(max_length=100, null=True, blank=True)
+    environment = models.CharField(
+        max_length=100,
+        choices=Environment.choices,
+        null=True,
+        blank=True,
+    )
     steps_to_reproduce = models.TextField(null=True, blank=True)
     expected_result = models.TextField(null=True, blank=True)
     actual_result = models.TextField(null=True, blank=True)

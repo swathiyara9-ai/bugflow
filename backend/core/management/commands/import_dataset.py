@@ -26,6 +26,8 @@ from projects.models import Project
 
 DATA_DIR = Path(settings.BASE_DIR) / "data"
 
+_PRIORITY_MAP = {"P0": "P1", "P1": "P2", "P2": "P3", "P3": "P4"}
+
 
 def _blank_to_none(value):
     """Convert empty / whitespace-only strings to None."""
@@ -157,7 +159,7 @@ class Command(BaseCommand):
                     "description": row["description"].strip(),
                     "issue_type": row["issue_type"].strip(),
                     "severity": row["severity"].strip(),
-                    "priority": row["priority"].strip(),
+                    "priority": _PRIORITY_MAP.get(row["priority"].strip(), row["priority"].strip()),
                     # FK by to_field="state_name" – pass the state_name value
                     # via the _id column which Django maps to the to_field.
                     "status_id": status_name,
