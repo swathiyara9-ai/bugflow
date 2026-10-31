@@ -16,14 +16,22 @@ export const ISSUE_TYPES = [
 ]
 export const SEVERITIES = ['Critical', 'High', 'Medium', 'Low']
 export const PRIORITIES = [
-  { value: 'P0', label: 'Critical (P0)' },
-  { value: 'P1', label: 'High (P1)' },
-  { value: 'P2', label: 'Medium (P2)' },
-  { value: 'P3', label: 'Low (P3)' },
+  { value: 'P1', label: 'P1 - Fix immediately', meaning: 'Fix immediately', severity: 'Critical' },
+  { value: 'P2', label: 'P2 - Fix soon', meaning: 'Fix soon', severity: 'High' },
+  { value: 'P3', label: 'P3 - Fix when possible', meaning: 'Fix when possible', severity: 'Medium' },
+  { value: 'P4', label: 'P4 - Low priority', meaning: 'Low priority', severity: 'Low' },
 ]
+
+export const ENVIRONMENTS = ['Development', 'QA', 'Staging', 'Production']
+export const BUSINESS_IMPACTS = ['Critical', 'High', 'Medium', 'Low']
 
 // Priority badge label (matches the backend priority_label).
 export function priorityLabel(code) {
   const found = PRIORITIES.find((p) => p.value === code)
-  return found ? `${found.label.split(' (')[0]} (${code})` : code
+  return found ? `${code}` : code
+}
+
+export function priorityMeaning(code) {
+  const found = PRIORITIES.find((p) => p.value === code)
+  return found ? found.meaning : code
 }

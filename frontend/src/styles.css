@@ -284,10 +284,11 @@ a.stat-card:hover { border-color: var(--blue); }
   overflow-x: auto;
 }
 .table { width: 100%; border-collapse: collapse; font-size: 14px; }
-.table th, .table td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--border); }
+.table th, .table td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; }
 .table th { background: #f8fafc; color: var(--navy); font-size: 13px; text-transform: uppercase; letter-spacing: 0.03em; }
 .table tr:last-child td { border-bottom: none; }
-.table .actions { display: flex; gap: 6px; }
+.table td .actions { display: flex; gap: 6px; }
+.table .nowrap { white-space: nowrap; }
 
 .pager {
   display: flex;
@@ -309,10 +310,19 @@ a.stat-card:hover { border-color: var(--blue); }
   font-weight: 700;
   white-space: nowrap;
 }
-.priority-P0 { background: #fee2e2; color: #b91c1c; }
-.priority-P1 { background: #ffedd5; color: #c2410c; }
-.priority-P2 { background: #fef9c3; color: #a16207; }
-.priority-P3 { background: #dcfce7; color: #15803d; }
+.priority-P1 { background: #fee2e2; color: #b91c1c; }
+.priority-P2 { background: #ffedd5; color: #c2410c; }
+.priority-P3 { background: #fef9c3; color: #a16207; }
+.priority-P4 { background: #dcfce7; color: #15803d; }
+.severity-critical { background: #fee2e2; color: #b91c1c; }
+.severity-high { background: #ffedd5; color: #c2410c; }
+.severity-medium { background: #fef9c3; color: #a16207; }
+.severity-low { background: #dcfce7; color: #15803d; }
+.type-bug { background: #e0e7ff; color: #3730a3; }
+.type-feature { background: #fce7f3; color: #9d174d; }
+.type-enhancement { background: #e0f2fe; color: #075985; }
+.type-support { background: #f3e8ff; color: #6b21a8; }
+.type-debt { background: #f1f5f9; color: #334155; }
 /* Open is red/orange, In Progress blue, Testing purple, Resolved green,
    Closed gray (prd.md section 12 / phase 3.3 bug 3). */
 .status-open { background: #fed7aa; color: #9a3412; }

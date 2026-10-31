@@ -14,6 +14,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import api, { apiErrorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { PriorityBadge, StatusBadge } from '../components/Badges'
+import { priorityMeaning } from '../lib/issueOptions'
 import Modal from '../components/Modal'
 import { allowedNextStatuses } from '../utils/statusRules'
 
@@ -153,6 +154,9 @@ export default function IssueDetails() {
           <div className="detail-id-row">
             <h1>{issue.issue_id}</h1>
             <PriorityBadge code={issue.priority} />
+            <span className="muted">
+              {issue.priority} - {priorityMeaning(issue.priority)} ({issue.priority_label})
+            </span>
             <StatusBadge status={issue.status} />
           </div>
           <p className="detail-title">{issue.title}</p>
@@ -228,6 +232,22 @@ export default function IssueDetails() {
         <div className="meta-item">
           <span className="meta-label">Severity</span>
           {issue.severity}
+        </div>
+        <div className="meta-item">
+          <span className="meta-label">Module</span>
+          {issue.module || issue.component || '—'}
+        </div>
+        <div className="meta-item">
+          <span className="meta-label">Environment</span>
+          {issue.environment || '—'}
+        </div>
+        <div className="meta-item">
+          <span className="meta-label">Business Impact</span>
+          {issue.business_impact || '—'}
+        </div>
+        <div className="meta-item">
+          <span className="meta-label">Steps to Reproduce</span>
+          {issue.steps_to_reproduce || '—'}
         </div>
         <div className="meta-item">
           <span className="meta-label">Assigned To</span>

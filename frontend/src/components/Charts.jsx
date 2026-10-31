@@ -25,14 +25,8 @@ import {
   YAxis,
 } from 'recharts'
 
-// Status name -> color (matches the badge colors in styles.css).
-export const STATUS_COLORS = {
-  Open: '#f97316',
-  'In Progress': '#2563eb',
-  Testing: '#8b5cf6',
-  Resolved: '#22c55e',
-  Closed: '#9ca3af',
-}
+import { STATUS_COLORS } from '../lib/statusColors'
+export { STATUS_COLORS }
 
 // One color per issue type, in the model's order.
 const TYPE_COLORS = ['#2563eb', '#8b5cf6', '#f97316', '#0ea5e9', '#64748b']

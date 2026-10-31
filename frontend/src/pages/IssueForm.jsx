@@ -9,12 +9,12 @@
  * assign dropdown) from the real API.
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import api, { apiErrorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import NotAllowed from '../components/NotAllowed'
-import { ISSUE_TYPES, PRIORITIES, SEVERITIES } from '../lib/issueOptions'
+import { ISSUE_TYPES, PRIORITIES, SEVERITIES, ENVIRONMENTS, BUSINESS_IMPACTS } from '../lib/issueOptions'
 
 const EMPTY = {
   title: '',
@@ -54,7 +54,13 @@ export default function IssueForm({ mode }) {
   const [projects, setProjects] = useState([])
   const [developers, setDevelopers] = useState([])
   const [assignee, setAssignee] = useState('') // create: chosen developer user_id
+  const [moduleOptions, setModuleOptions] = useState([])
+  const [moduleChoice, setModuleChoice] = useState('')
+  const [customModule, setCustomModule] = useState('')
   const [fieldErrors, setFieldErrors] = useState({})
+  const submittedModule = moduleChoice === '__other__' ? customModule.trim() : moduleChoice
+
+
   const [formError, setFormError] = useState('')
   const [loading, setLoading] = useState(isEdit)
   const [submitting, setSubmitting] = useState(false)
@@ -85,6 +91,57 @@ export default function IssueForm({ mode }) {
       alive = false
     }
   }, [isAdminOrPM])
+
+  // Load module suggestions whenever the project changes. Reset the selection
+  // only on a real project change (not on the initial edit load).
+  const prevProjectRef = useRef(form.project)
+  useEffect(() => {
+    let alive = true
+    if (!form.project) {
+      setModuleOptions([])
+      return
+    }
+    const projectChanged =
+      !!prevProjectRef.current && prevProjectRef.current !== form.project
+    if (projectChanged) {
+      setModuleChoice('')
+      setCustomModule('')
+    }
+    prevProjectRef.current = form.project
+
+    const currentModule = form.component
+    api
+      .get('/issues/modules/', { params: { project: form.project } })
+      .then((res) => {
+        if (!alive) return
+        const list = Array.isArray(res.data) ? res.data : (res.data.results || [])
+        const sorted = [...list].sort()
+        if (currentModule) {
+          if (!sorted.includes(currentModule)) sorted.push(currentModule)
+          sorted.sort()
+          setModuleOptions(sorted)
+          setModuleChoice(currentModule)
+          // Consume the initial module so a later project change does not reuse it.
+          update('component', '')
+        } else {
+          setModuleOptions(sorted)
+        }
+      })
+      .catch(() => {
+        if (!alive) return
+        if (currentModule) {
+          setModuleOptions([currentModule])
+          setModuleChoice(currentModule)
+          update('component', '')
+        } else {
+          setModuleOptions([])
+        }
+      })
+    return () => {
+      alive = false
+    }
+  }, [form.project]) // eslint-disable-line react-hooks/exhaustive-deps
+
 
   // In edit mode, load the issue to prefill the form.
   useEffect(() => {
@@ -133,6 +190,7 @@ export default function IssueForm({ mode }) {
     if (!form.issue_type) errors.issue_type = 'Issue type is required.'
     if (!form.severity) errors.severity = 'Severity is required.'
     if (!form.priority) errors.priority = 'Priority is required.'
+    if (!isEdit && !submittedModule) errors.module = 'Affected Module is required.'
     return errors
   }
 
@@ -147,7 +205,6 @@ export default function IssueForm({ mode }) {
       project: form.project,
     }
     const optional = [
-      'component',
       'environment',
       'business_impact',
       'steps_to_reproduce',
@@ -157,6 +214,7 @@ export default function IssueForm({ mode }) {
     optional.forEach((key) => {
       payload[key] = form[key].trim() === '' ? null : form[key]
     })
+    payload.component = submittedModule === '' ? null : submittedModule
     return payload
   }
 
@@ -321,7 +379,79 @@ export default function IssueForm({ mode }) {
           </div>
         </div>
 
-        {!isEdit && (
+          <div className="form-row">
+            <label>Affected Module {isEdit ? '' : '*'}</label>
+            <select
+              value={moduleChoice}
+              onChange={(e) => setModuleChoice(e.target.value)}
+              disabled={!form.project}
+            >
+              <option value="">Select module</option>
+              {moduleOptions.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+              <option value="__other__">Other (type a new module)</option>
+            </select>
+            {!form.project && <div className="muted">Select a project first</div>}
+            {moduleChoice === '__other__' && (
+              <input
+                type="text"
+                maxLength={100}
+                value={customModule}
+                onChange={(e) => setCustomModule(e.target.value)}
+                placeholder="New module name"
+              />
+            )}
+            {(fieldErrors.module || fieldErrors.component) && (
+              <div className="field-error">
+                {firstMsg(fieldErrors.module || fieldErrors.component)}
+              </div>
+            )}
+          </div>
+
+          <div className="form-row two-up">
+            <div>
+              <label>Environment</label>
+              <select value={form.environment} onChange={(e) => update('environment', e.target.value)}>
+                <option value="">-- None --</option>
+                {ENVIRONMENTS.map((e) => (
+                  <option key={e} value={e}>{e}</option>
+                ))}
+              </select>
+              {fieldErrors.environment && (
+                <div className="field-error">{firstMsg(fieldErrors.environment)}</div>
+              )}
+            </div>
+            <div>
+              <label>Business Impact</label>
+              <select value={form.business_impact} onChange={(e) => update('business_impact', e.target.value)}>
+                <option value="">-- None --</option>
+                {BUSINESS_IMPACTS.map((b) => (
+                  <option key={b} value={b}>{b}</option>
+                ))}
+              </select>
+              {fieldErrors.business_impact && (
+                <div className="field-error">{firstMsg(fieldErrors.business_impact)}</div>
+              )}
+            </div>
+          </div>
+
+          <div className="form-row">
+            <label>Steps to Reproduce</label>
+            <textarea
+              rows={3}
+              value={form.steps_to_reproduce}
+              onChange={(e) => update('steps_to_reproduce', e.target.value)}
+              placeholder="Steps to reproduce..."
+            />
+            {fieldErrors.steps_to_reproduce && (
+              <div className="field-error">{firstMsg(fieldErrors.steps_to_reproduce)}</div>
+            )}
+          </div>
+
+{!isEdit && (
           <div className="form-row two-up">
             <div>
               <label>Status</label>

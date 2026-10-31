@@ -32,6 +32,7 @@ function StatusCards({ byStatus }) {
       label={name}
       value={byStatus[name] || 0}
       to={`/issues?status=${encodeURIComponent(name)}`}
+      tone={name}
     />
   ))
 }
@@ -94,9 +95,9 @@ function AdminDashboard({ data }) {
   return (
     <>
       <div className="stat-grid">
-        <SummaryCard label="Total Users" value={data.total_users} to="/users" />
-        <SummaryCard label="Total Projects" value={data.total_projects} to="/projects" />
-        <SummaryCard label="Total Issues" value={data.total_issues} />
+        <SummaryCard label="Total Users" value={data.total_users} to="/users" tone="In Progress" />
+        <SummaryCard label="Total Projects" value={data.total_projects} to="/projects" tone="In Progress" />
+        <SummaryCard label="Total Issues" value={data.total_issues} tone="Total" />
         <StatusCards byStatus={data.by_status} />
       </div>
 
@@ -189,8 +190,8 @@ function PmDashboard({ data }) {
   return (
     <>
       <div className="stat-grid">
-        <SummaryCard label="My Projects" value={data.my_projects} />
-        <SummaryCard label="Total Issues" value={data.total_issues} />
+        <SummaryCard label="My Projects" value={data.my_projects} tone="In Progress" />
+        <SummaryCard label="Total Issues" value={data.total_issues} tone="Total" />
         <StatusCards byStatus={data.by_status} />
       </div>
 
@@ -240,10 +241,10 @@ function DeveloperDashboard({ data }) {
   return (
     <>
       <div className="stat-grid">
-        <SummaryCard label="Assigned Issues" value={data.assigned_issues} />
-        <SummaryCard label="In Progress" value={data.by_status['In Progress'] || 0} />
-        <SummaryCard label="Resolved" value={data.by_status.Resolved || 0} />
-        <SummaryCard label="Closed" value={data.by_status.Closed || 0} />
+        <SummaryCard label="Assigned Issues" value={data.assigned_issues} tone="Total" />
+        <SummaryCard label="In Progress" value={data.by_status['In Progress'] || 0} tone="In Progress" />
+        <SummaryCard label="Resolved" value={data.by_status.Resolved || 0} tone="Resolved" />
+        <SummaryCard label="Closed" value={data.by_status.Closed || 0} tone="Closed" />
       </div>
 
       <div className="card">
@@ -293,10 +294,10 @@ function TesterDashboard({ data }) {
   return (
     <>
       <div className="stat-grid">
-        <SummaryCard label="Reported Issues" value={data.reported_issues} />
-        <SummaryCard label="Testing" value={data.by_status.Testing || 0} />
-        <SummaryCard label="Resolved" value={data.by_status.Resolved || 0} />
-        <SummaryCard label="Closed" value={data.by_status.Closed || 0} />
+        <SummaryCard label="Reported Issues" value={data.reported_issues} tone="Total" />
+        <SummaryCard label="Testing" value={data.by_status.Testing || 0} tone="Testing" />
+        <SummaryCard label="Resolved" value={data.by_status.Resolved || 0} tone="Resolved" />
+        <SummaryCard label="Closed" value={data.by_status.Closed || 0} tone="Closed" />
       </div>
 
       <div className="card">

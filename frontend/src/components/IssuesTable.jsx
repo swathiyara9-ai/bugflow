@@ -20,9 +20,17 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import api, { apiErrorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
-import { PriorityBadge, StatusBadge } from './Badges'
+import { PriorityBadge, SeverityBadge, StatusBadge, TypeBadge } from './Badges'
 import Modal from './Modal'
-import { ISSUE_TYPES, PRIORITIES } from '../lib/issueOptions'
+import { ISSUE_TYPES, PRIORITIES, SEVERITIES } from '../lib/issueOptions'
+
+function formatDate(value) {
+  if (!value) return '—'
+  const d = new Date(value)
+  if (isNaN(d.getTime())) return value
+  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+}
+
 
 export default function IssuesTable({
   fixedFilters = {},
@@ -40,6 +48,8 @@ export default function IssuesTable({
   const issueType = searchParams.get('issue_type') || ''
   const status = searchParams.get('status') || ''
   const priority = searchParams.get('priority') || ''
+const severity = searchParams.get('severity') || ''
+const module = searchParams.get('module') || ''
 
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -104,6 +114,8 @@ export default function IssuesTable({
       if (issueType) params.issue_type = issueType
       if (status) params.status = status
       if (priority) params.priority = priority
+      if (severity) params.severity = severity
+      if (module) params.module = module
       const res = await api.get('/issues/', { params })
       if (seq !== requestSeq.current) return // stale: a newer request is running
       setData(res.data)
@@ -176,7 +188,7 @@ export default function IssuesTable({
   function clearFilters() {
     setSearchText('')
     const params = new URLSearchParams(searchParams)
-    ;['search', 'project', 'issue_type', 'status', 'priority', 'page'].forEach((key) =>
+    ;['search', 'project', 'issue_type', 'status', 'priority', 'severity', 'module', 'page'].forEach((key) =>
       params.delete(key),
     )
     setSearchParams(params)
@@ -287,35 +299,45 @@ export default function IssuesTable({
             <table className="table">
               <thead>
                 <tr>
-                  <th>ID</th>
+                  <th className="nowrap">ID</th>
                   <th>Title</th>
-                  <th>Project</th>
                   <th>Type</th>
-                  <th>Priority</th>
                   <th>Severity</th>
+                  <th>Priority</th>
+                  <th>Module</th>
                   <th>Status</th>
                   <th>Assigned To</th>
+                  <th>Created</th>
                   <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {results.map((issue) => (
                   <tr key={issue.issue_id}>
-                    <td>
+                    <td className="nowrap">
                       <Link to={`/issues/${issue.issue_id}`}>{issue.issue_id}</Link>
                     </td>
-                    <td className="title-cell">{issue.title}</td>
-                    <td>{issue.project_name}</td>
+                    <td className="title-cell">
+                      <div>{issue.title}</div>
+                      {issue.project_name && (
+                        <div className="muted" style={{ fontSize: 12 }}>
+                          {issue.project_name}
+                        </div>
+                      )}
+                    </td>
                     <td>{issue.issue_type}</td>
+                    <td>{issue.severity ? <SeverityBadge value={issue.severity} /> : '—'}</td>
                     <td>
                       <PriorityBadge code={issue.priority} />
                     </td>
-                    <td>{issue.severity}</td>
+                    <td>{issue.module || issue.component || '—'}</td>
                     <td>
                       <StatusBadge status={issue.status} />
                     </td>
                     <td>{issue.assigned_to_name || '—'}</td>
-                    <td className="actions">
+                    <td>{formatDate(issue.created_date)}</td>
+                    <td>
+                      <div className="actions">
                       <Link className="btn btn-sm" to={`/issues/${issue.issue_id}`} title="View">
                         View
                       </Link>
@@ -341,6 +363,7 @@ export default function IssuesTable({
                           Delete
                         </button>
                       )}
+                      </div>
                     </td>
                   </tr>
                 ))}

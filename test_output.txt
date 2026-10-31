@@ -1,0 +1,54 @@
+Found 178 test(s).
+System check identified no issues (0 silenced).
+Importing dataset…
+  WorkflowState: 5 rows
+  User: 20 rows
+  Project: 8 rows
+  Issue: 750 rows (20 with duplicate_of)
+
+=== Row counts ===
+  WorkflowState : 5
+  User          : 20
+  Project       : 8
+  Issue         : 750
+
+=== Issues per status ===
+  Open            114
+  In Progress     135
+  Testing         66
+  Resolved        134
+  Closed          301
+
+=== Sample login per role ===
+  Admin                alex.morgan@example.org
+  Project Manager      jordan.lee@example.org
+  Developer            riley.chen@example.org
+  Tester               emerson.clark@example.org
+
+Import complete.
+Importing dataset…
+  WorkflowState: 5 rows
+  User: 20 rows
+  Project: 8 rows
+  Issue: 750 rows (20 with duplicate_of)
+
+=== Row counts ===
+  WorkflowState : 5
+  User          : 20
+  Project       : 8
+  Issue         : 750
+
+=== Issues per status ===
+  Open            114
+  In Progress     135
+  Testing         66
+  Resolved        134
+  Closed          301
+
+=== Sample login per role ===
+  Admin                alex.morgan@example.org
+  Project Manager      jordan.lee@example.org
+  Developer            riley.chen@example.org
+  Tester               emerson.clark@example.org
+
+Import complete.
