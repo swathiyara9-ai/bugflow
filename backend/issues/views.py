@@ -18,10 +18,12 @@ for DEVELOPER lives in get_queryset so every endpoint respects it. The
 aggregated numbers for the dashboard/reports live in issues/analytics.py.
 """
 
+import os
 import csv
 import io
 from datetime import date
 
+from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django_filters.rest_framework import DjangoFilterBackend
@@ -46,6 +48,14 @@ from .filters import IssueFilterSet
 from .models import Issue, WorkflowState
 from .serializers import IssueSerializer, WorkflowStateSerializer
 from .services import can_change_status, create_issue_with_next_id
+
+
+def _safe_remove_file(path):
+    try:
+        if path and os.path.exists(path):
+            os.remove(path)
+    except OSError:
+        pass
 
 
 def _scoped_queryset(user):
@@ -102,13 +112,17 @@ class IssueListCreateView(generics.ListCreateAPIView):
         # status is fixed to Open; created_by is the logged-in user.
         fields = dict(serializer.validated_data)
         fields.pop("status", None)  # ignore any client-sent status
-        issue = create_issue_with_next_id(
-            status=open_state,
-            created_by=request.user,
-            created_date=date.today(),
-            updated_date=date.today(),
-            **fields,
-        )
+        with transaction.atomic():
+            issue = create_issue_with_next_id(
+                status=open_state,
+                created_by=request.user,
+                created_date=date.today(),
+                updated_date=date.today(),
+                **fields,
+            )
+            from collaboration.services import log_activity
+            log_activity(issue, request.user, "CREATED",
+                         f"Issue created by {request.user.display_name}")
         return Response(self.get_serializer(issue).data, status=status.HTTP_201_CREATED)
 
 
@@ -133,6 +147,18 @@ class IssueDetailView(generics.RetrieveUpdateDestroyAPIView):
         # PATCH permission is decided per-object below (admin/pm vs tester-own).
         return [IsAuthenticated()]
 
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        # Collect attachment files so they can be removed after commit.
+        file_paths = [
+            a.file.path for a in instance.attachments.all() if a.file
+        ]
+        with transaction.atomic():
+            instance.delete()
+        for path in file_paths:
+            _safe_remove_file(path)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
     def patch(self, request, *args, **kwargs):
         user = request.user
         # DEVELOPER can never edit issue details.
@@ -152,8 +178,51 @@ class IssueDetailView(generics.RetrieveUpdateDestroyAPIView):
         # excluded by the serializer, so a client can't change them via PATCH.
         serializer = self.get_serializer(instance, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        # Explicitly stamp updated_date on every successful edit.
-        serializer.save(updated_date=date.today())
+
+        # Detect which fields actually changed, for the activity message.
+        long_text_fields = {"description", "steps_to_reproduce", "expected_result", "actual_result"}
+        field_labels = {
+            "title": "title",
+            "description": "description",
+            "issue_type": "issue type",
+            "severity": "severity",
+            "priority": "priority",
+            "project": "project",
+            "component": "module",
+            "environment": "environment",
+            "business_impact": "business impact",
+            "steps_to_reproduce": "steps to reproduce",
+            "expected_result": "expected result",
+            "actual_result": "actual result",
+        }
+
+        def _norm(field, value):
+            if value is None:
+                return ""
+            if field == "project":
+                return getattr(value, "project_id", str(value))
+            return str(value)
+
+        changes = []
+        for field in field_labels:
+            if field in serializer.validated_data:
+                old_val = getattr(instance, field)
+                new_val = serializer.validated_data[field]
+                if _norm(field, old_val) != _norm(field, new_val):
+                    if field in long_text_fields:
+                        changes.append(f"{field_labels[field]} edited")
+                    else:
+                        changes.append(
+                            f"{field_labels[field]} {_norm(field, old_val)} \u2192 {_norm(field, new_val)}"
+                        )
+
+        with transaction.atomic():
+            # Explicitly stamp updated_date on every successful edit.
+            serializer.save(updated_date=date.today())
+            if changes:
+                from collaboration.services import log_activity
+                log_activity(instance, request.user, "UPDATED",
+                             "Updated " + ", ".join(changes))
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
@@ -181,6 +250,8 @@ class IssueAssignView(APIView):
             )
         target_id = request.data.get("assigned_to")
 
+        old_assignee = issue.assigned_to
+
         if target_id in (None, ""):
             issue.assigned_to = None
         else:
@@ -203,7 +274,21 @@ class IssueAssignView(APIView):
             issue.assigned_to = target
 
         issue.updated_date = date.today()
-        issue.save()
+        with transaction.atomic():
+            issue.save()
+            new_assignee = issue.assigned_to
+            if old_assignee is None and new_assignee is not None:
+                from collaboration.services import log_activity
+                log_activity(issue, request.user, "ASSIGNED",
+                             f"Assigned to {new_assignee.display_name}")
+            elif old_assignee is not None and new_assignee is None:
+                from collaboration.services import log_activity
+                log_activity(issue, request.user, "UNASSIGNED", "Unassigned")
+            elif old_assignee is not None and new_assignee is not None and old_assignee.user_id != new_assignee.user_id:
+                from collaboration.services import log_activity
+                log_activity(issue, request.user, "UNASSIGNED", "Unassigned")
+                log_activity(issue, request.user, "ASSIGNED",
+                             f"Assigned to {new_assignee.display_name}")
         return Response(IssueSerializer(issue).data, status=status.HTTP_200_OK)
 
 
@@ -228,12 +313,18 @@ class IssueStatusView(APIView):
         if not allowed:
             return Response({"detail": message}, status=http_status)
 
+        old_status = issue.status.state_name
         issue.status = WorkflowState.objects.get(state_name=new_status)
         # Set resolved_date the moment the issue becomes Resolved.
         if new_status == "Resolved" and not issue.resolved_date:
             issue.resolved_date = date.today()
         issue.updated_date = date.today()
-        issue.save()
+        with transaction.atomic():
+            issue.save()
+            from collaboration.services import log_activity
+            log_activity(issue, request.user, "STATUS_CHANGED",
+                         f"Status changed from {old_status} to {new_status}",
+                         old=old_status, new=new_status)
         return Response(IssueSerializer(issue).data, status=status.HTTP_200_OK)
 
 

@@ -1,12 +1,10 @@
 /*
  * Issue Details (/issues/:id).
  *
- * Shows the full issue (ID, priority badge, title, project, type, severity,
- * assignee, dates, description), a status dropdown with an "Update Status"
- * button that lists ONLY the next statuses THIS user may choose (mirrors
- * prd.md section 6; the API still enforces the real rules), tabs
- * Description / Comments / History (the last two are placeholders), and the
- * Assign / Edit / Delete buttons, hidden by role for convenience.
+ * Displays the full issue (ID, priority, title, status, project, type, severity,
+ * module, environment, business impact, steps to reproduce, assignee, dates),
+ * forward-only status updates, assign and delete modals for ADMIN and PM,
+ * and tabbed navigation: Details, Comments (n), Attachments (n), Activity History.
  */
 
 import { useCallback, useEffect, useState } from 'react'
@@ -17,8 +15,11 @@ import { PriorityBadge, StatusBadge } from '../components/Badges'
 import { priorityMeaning } from '../lib/issueOptions'
 import Modal from '../components/Modal'
 import { allowedNextStatuses } from '../utils/statusRules'
+import CommentsTab from '../components/CommentsTab'
+import AttachmentsTab from '../components/AttachmentsTab'
+import ActivityTimeline from '../components/ActivityTimeline'
 
-const TABS = ['Description', 'Comments', 'History']
+const TABS = ['Details', 'Comments', 'Attachments', 'Activity History']
 
 export default function IssueDetails() {
   const { id } = useParams()
@@ -28,21 +29,25 @@ export default function IssueDetails() {
   const [issue, setIssue] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [tab, setTab] = useState('Description')
+  const [tab, setTab] = useState('Details')
 
-  // Status change
+  // Counts for tab labels
+  const [commentCount, setCommentCount] = useState(0)
+  const [attachmentCount, setAttachmentCount] = useState(0)
+
+  // Status change state
   const [nextStatus, setNextStatus] = useState('')
   const [statusBusy, setStatusBusy] = useState(false)
   const [statusError, setStatusError] = useState('')
 
-  // Assign modal
+  // Assign modal state
   const [showAssign, setShowAssign] = useState(false)
   const [developers, setDevelopers] = useState([])
   const [assignTo, setAssignTo] = useState('')
   const [assignBusy, setAssignBusy] = useState(false)
   const [assignError, setAssignError] = useState('')
 
-  // Delete confirmation modal
+  // Delete modal state
   const [showDelete, setShowDelete] = useState(false)
   const [deleteBusy, setDeleteBusy] = useState(false)
   const [deleteError, setDeleteError] = useState('')
@@ -60,9 +65,29 @@ export default function IssueDetails() {
     }
   }, [id])
 
+  const loadCounts = useCallback(async () => {
+    try {
+      const [cRes, aRes] = await Promise.all([
+        api.get(`/issues/${id}/comments/`),
+        api.get(`/issues/${id}/attachments/`),
+      ])
+      const cData = cRes.data
+      const aData = aRes.data
+      setCommentCount(
+        Array.isArray(cData) ? cData.length : (cData.count ?? cData.results?.length ?? 0)
+      )
+      setAttachmentCount(
+        Array.isArray(aData) ? aData.length : (aData.count ?? aData.results?.length ?? 0)
+      )
+    } catch {
+      // Scoping or initial loading error handled gracefully
+    }
+  }, [id])
+
   useEffect(() => {
     load()
-  }, [load])
+    loadCounts()
+  }, [load, loadCounts])
 
   const isAdminOrPM = user.role === 'ADMIN' || user.role === 'PROJECT_MANAGER'
   // A TESTER may only edit issues they created (prd.md section 5).
@@ -90,7 +115,7 @@ export default function IssueDetails() {
     }
   }
 
-  // Load the developer list once when the Assign modal opens.
+  // Load developer list when opening assign modal
   async function openAssign() {
     setAssignError('')
     setAssignTo(issue.assigned_to || '')
@@ -98,7 +123,7 @@ export default function IssueDetails() {
     if (developers.length === 0) {
       try {
         const res = await api.get('/users/', { params: { role: 'DEVELOPER' } })
-        setDevelopers(res.data.results)
+        setDevelopers(res.data.results || res.data || [])
       } catch (err) {
         setAssignError(apiErrorMessage(err, 'Could not load the developer list.'))
       }
@@ -110,7 +135,7 @@ export default function IssueDetails() {
     setAssignBusy(true)
     setAssignError('')
     try {
-      // Empty value = unassign (the API accepts assigned_to: null).
+      // Empty string = unassign (the API accepts assigned_to: null)
       const res = await api.post(`/issues/${id}/assign/`, { assigned_to: assignTo || null })
       setIssue(res.data)
       setShowAssign(false)
@@ -134,6 +159,12 @@ export default function IssueDetails() {
     }
   }
 
+  function tabLabel(t) {
+    if (t === 'Comments') return `Comments (${commentCount})`
+    if (t === 'Attachments') return `Attachments (${attachmentCount})`
+    return t
+  }
+
   if (loading) return <div className="center-note">Loading…</div>
 
   if (error) {
@@ -146,6 +177,8 @@ export default function IssueDetails() {
       </div>
     )
   }
+
+  if (!issue) return null
 
   return (
     <div className="page">
@@ -167,8 +200,6 @@ export default function IssueDetails() {
               Edit
             </Link>
           )}
-          {/* Closed issues cannot be reassigned (prd.md section 6): the
-              button is hidden, and the API would answer 400 anyway. */}
           {isAdminOrPM && issue.status !== 'Closed' && (
             <button type="button" className="btn btn-secondary btn-auto" onClick={openAssign}>
               Assign
@@ -191,8 +222,6 @@ export default function IssueDetails() {
 
       {statusError && <div className="alert alert-error">{statusError}</div>}
 
-      {/* Status control: only the allowed next steps for this role.
-          Hidden entirely when there are none (e.g. Closed). */}
       {nextOptions.length > 0 && (
         <div className="card status-card">
           <form className="status-form" onSubmit={handleStatusSubmit}>
@@ -281,20 +310,36 @@ export default function IssueDetails() {
             className={`tab ${tab === t ? 'active' : ''}`}
             onClick={() => setTab(t)}
           >
-            {t}
+            {tabLabel(t)}
           </button>
         ))}
       </div>
+
       <div className="card tab-panel">
-        {tab === 'Description' ? (
-          <p className="desc-text">{issue.description}</p>
-        ) : (
-          <p className="coming-soon">Coming in a later milestone</p>
+        {tab === 'Details' && (
+          <div className="tab-details">
+            <h3 className="section-title">Description</h3>
+            <p className="desc-text">{issue.description || '—'}</p>
+          </div>
         )}
+        {tab === 'Comments' && (
+          <CommentsTab
+            issueId={id}
+            user={user}
+            onCountChange={(count) => setCommentCount(count)}
+          />
+        )}
+        {tab === 'Attachments' && (
+          <AttachmentsTab
+            issueId={id}
+            user={user}
+            onCountChange={(count) => setAttachmentCount(count)}
+          />
+        )}
+        {tab === 'Activity History' && <ActivityTimeline issueId={id} />}
       </div>
 
-      {/* Assign modal (ADMIN, PM): Issue ID read-only + Assign To = developers,
-          with an Unassign option (empty value). */}
+      {/* Assign modal (ADMIN, PM): Issue ID read-only + Assign To = developers */}
       {showAssign && (
         <Modal
           title="Assign Issue"
@@ -336,7 +381,7 @@ export default function IssueDetails() {
         </Modal>
       )}
 
-      {/* Delete confirmation (ADMIN, PM): shows the ID and title. */}
+      {/* Delete confirmation (ADMIN, PM): shows ID and title */}
       {showDelete && (
         <Modal
           title="Delete Issue"

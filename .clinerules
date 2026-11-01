@@ -15,3 +15,5 @@ Milestone 2 is in progress. Also read docs/milestone2/prd.md, architecture.md an
 Never run migrate on the real database unless the phase says so and I have confirmed the backup. Show the migration plan before writing a migration.
 
 All Milestone 1 behavior must keep working; run the full test suite at every checkpoint.
+
+In every report, state the test count BEFORE and AFTER your work and list the names of the NEW tests you added. If a chunk requires tests and you wrote none, say so plainly. Never repeat an earlier test count as if it were new.

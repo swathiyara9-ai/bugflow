@@ -20,4 +20,6 @@ urlpatterns = [
     path("", include("issues.urls")),
     # Projects (projects app)
     path("", include("projects.urls")),
+    # Collaboration (comments, attachments, activity)
+    path("", include("collaboration.urls")),
 ]
