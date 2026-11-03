@@ -309,22 +309,11 @@ class IssueStatusView(APIView):
             )
 
         # The single rule function decides allowed / 400 / 403 (see services.py).
-        allowed, http_status, message = change_status(request.user, issue, new_status)
+        with transaction.atomic():
+            allowed, http_status, message = change_status(request.user, issue, new_status)
         if not allowed:
             return Response({"detail": message}, status=http_status)
 
-        old_status = issue.status.state_name
-        issue.status = WorkflowState.objects.get(state_name=new_status)
-        # Set resolved_date the moment the issue becomes Resolved.
-        if new_status == "Resolved" and not issue.resolved_date:
-            issue.resolved_date = date.today()
-        issue.updated_date = date.today()
-        with transaction.atomic():
-            issue.save()
-            from collaboration.services import log_activity
-            log_activity(issue, request.user, "STATUS_CHANGED",
-                         f"Status changed from {old_status} to {new_status}",
-                         old=old_status, new=new_status)
         return Response(IssueSerializer(issue).data, status=status.HTTP_200_OK)
 
 

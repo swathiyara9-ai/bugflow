@@ -9,7 +9,7 @@ Two things live here so the views stay small and the rules are in ONE place
    whether a status change is allowed. The status view calls it and never
    repeats the rules.
 """
-
+from datetime import date
 from django.db import IntegrityError, transaction
 
 from .models import Issue, WorkflowState
@@ -112,12 +112,12 @@ def can_change_status(user, issue, new_status):
         if issue.assigned_to_id != user.user_id:
             return False, 403, "You can only change status on issues assigned to you."
         if (current, new_status) not in DEVELOPER_TRANSITIONS:
-            return False, 403, "Your role (DEVELOPER) cannot move an issue from Testing to Resolved."
+            return False, 403, f"Your role (DEVELOPER) cannot move an issue from {current} to {new_status}."
 
     if role == "TESTER":
         if (current, new_status) not in TESTER_TRANSITIONS:
-            return False, 403, "Your role (TESTER) cannot move an issue from Testing to In Progress."
-
+            return False, 403, f"Your role (TESTER) cannot move an issue from {current} to {new_status}."
+            
     return True, 200, ""
 def allowed_next_statuses(user, issue):
     """Return the list of statuses the current user may move this issue to.
@@ -159,41 +159,26 @@ def change_status(user, issue, new_status):
 
     A rejected change writes nothing – the caller must handle the rollback.
 
-    Returns (success: bool, message: str).
+    Returns (success: bool, http_status: int, message: str).
     """
     from collaboration.services import log_activity  # late import to avoid circular deps
 
     current = issue.status.state_name
 
-    # --- Validation phase (same rules as can_change_status) ---
-    if not WorkflowState.objects.filter(state_name=new_status).exists():
-        return False, f"'{new_status}' is not a valid status."
 
-    if new_status not in ALLOWED_TRANSITIONS.get(current, set()):
-        if current == "Closed" and new_status == "Open":
-            return False, "Invalid transition: you cannot move an issue from Closed to Open. There is no next status."
-        return False, f"Invalid transition: you cannot move an issue from '{current}' to '{new_status}'. Next allowed status: Resolved."
-
-    # ADMIN/PM can do any allowed transition
-    role = user.role
-    if role not in ("ADMIN", "PROJECT_MANAGER"):
-        if role == "DEVELOPER":
-            if issue.assigned_to_id != user.user_id:
-                return False, "You can only change status on issues assigned to you."
-            if (current, new_status) not in DEVELOPER_TRANSITIONS:
-                return False, "Your role (DEVELOPER) cannot move an issue from Testing to Resolved."
-        if role == "TESTER":
-            if (current, new_status) not in TESTER_TRANSITIONS:
-                return False, "Your role (TESTER) cannot move an issue from Testing to In Progress."
+    # --- Validation phase (single source of truth) ---
+    allowed, http_status, message = can_change_status(user, issue, new_status)
+    if not allowed:
+        return False, http_status, message
 
     # --- Update phase ---
     old_status = current
     issue.status = WorkflowState.objects.get(state_name=new_status)
-    issue.updated_date = timezone.now().date()
+    issue.updated_date = date.today()
 
     if new_status == "Resolved":
         # Set resolved_date the moment the issue becomes Resolved.
-        issue.resolved_date = timezone.now().date()
+        issue.resolved_date = date.today()
         # Day-level precision: (today - created_date).days * 24 hours
         resolution_days = (issue.resolved_date - issue.created_date).days
         issue.resolution_time_hours = resolution_days * 24
@@ -208,10 +193,8 @@ def change_status(user, issue, new_status):
         actor=user,
         action="STATUS_CHANGED",
         message=f"Status changed from {old_status} to {new_status}",
-        old_value=old_status,
-        new_value=new_status,
+        old=old_status,
+        new=new_status,
     )
 
-    return True, ""
- 
- 
+    return True, 200, ""

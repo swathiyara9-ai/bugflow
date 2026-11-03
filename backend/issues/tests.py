@@ -504,12 +504,16 @@ class IssueAPITests(IssueTestFixture, APITestCase):
         self.assertEqual(res.data["status"], "Resolved")
         self.assertEqual(res.data["resolved_date"], date.today().isoformat())
 
-    def test_tester_testing_to_in_progress_ok(self):
+    def test_tester_testing_to_in_progress_400(self):
+        # M2.7: workflow is forward-only; Testing -> In Progress was removed.
         issue = self.make_issue()
         self._set_status(issue, self.st_test)
         res = self._status(self.tester, issue, "In Progress")
-        self.assertEqual(res.status_code, status.HTTP_200_OK)
-        self.assertEqual(res.data["status"], "In Progress")
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("Invalid transition", str(res.data))
+        self.assertIn("Next allowed status: Resolved", str(res.data))
+        issue.refresh_from_db()
+        self.assertEqual(issue.status.state_name, "Testing")
 
     def test_pm_resolved_to_closed_ok(self):
         issue = self.make_issue()
