@@ -63,7 +63,7 @@ def create_issue_with_next_id(**fields):
 ALLOWED_TRANSITIONS = {
     "Open": {"In Progress"},
     "In Progress": {"Testing"},
-    "Testing": {"Resolved", "In Progress"},
+    "Testing": {"Resolved"},
     "Resolved": {"Closed"},
     "Closed": set(),
 }
@@ -71,7 +71,7 @@ ALLOWED_TRANSITIONS = {
 # Which (current -> new) pairs each role may perform, beyond admin/PM (who may
 # do any allowed transition). DEVELOPER also needs to own the issue.
 DEVELOPER_TRANSITIONS = {("Open", "In Progress"), ("In Progress", "Testing")}
-TESTER_TRANSITIONS = {("Testing", "Resolved"), ("Testing", "In Progress")}
+TESTER_TRANSITIONS = {("Testing", "Resolved")}
 
 
 def can_change_status(user, issue, new_status):
@@ -95,7 +95,11 @@ def can_change_status(user, issue, new_status):
 
     # 2) Is this a valid workflow transition at all?
     if new_status not in ALLOWED_TRANSITIONS.get(current, set()):
-        return False, 400, f"Cannot change status from '{current}' to '{new_status}'."
+        # Closed -> Open: "There is no next status."
+        if current == "Closed" and new_status == "Open":
+            return False, 400, "Invalid transition: you cannot move an issue from Closed to Open. There is no next status."
+        # Testing -> In Progress: removed from workflow
+        return False, 400, f"Invalid transition: you cannot move an issue from '{current}' to '{new_status}'. Next allowed status: Resolved."
 
     # 3) Is this role allowed to make THIS transition?
     role = user.role
@@ -108,10 +112,106 @@ def can_change_status(user, issue, new_status):
         if issue.assigned_to_id != user.user_id:
             return False, 403, "You can only change status on issues assigned to you."
         if (current, new_status) not in DEVELOPER_TRANSITIONS:
-            return False, 403, "Developers may only move Open -> In Progress -> Testing."
+            return False, 403, "Your role (DEVELOPER) cannot move an issue from Testing to Resolved."
 
     if role == "TESTER":
         if (current, new_status) not in TESTER_TRANSITIONS:
-            return False, 403, "Testers may only move Testing -> Resolved or Testing -> In Progress."
+            return False, 403, "Your role (TESTER) cannot move an issue from Testing to In Progress."
 
     return True, 200, ""
+def allowed_next_statuses(user, issue):
+    """Return the list of statuses the current user may move this issue to.
+
+    Role-aware; empty list when none apply. Same visibility scoping as issues:
+    a developer on an unassigned issue returns 404 (caller must check).
+    """
+    current = issue.status.state_name
+    role = user.role
+
+    allowed = set()
+
+    if role in ("ADMIN", "PROJECT_MANAGER"):
+        allowed = set(ALLOWED_TRANSITIONS.get(current, set()))
+    elif role == "DEVELOPER":
+        if issue.assigned_to_id == user.user_id:
+            allowed = {
+                s for s in ALLOWED_TRANSITIONS.get(current, set())
+                if (current, s) in DEVELOPER_TRANSITIONS
+            }
+    elif role == "TESTER":
+        allowed = {
+            s for s in ALLOWED_TRANSITIONS.get(current, set())
+            if (current, s) in TESTER_TRANSITIONS
+        }
+
+    return list(allowed)
+
+
+def change_status(user, issue, new_status):
+    """Validate, update status, run automation, and log STATUS_CHANGED.
+
+    Must be called inside ``transaction.atomic()``.
+
+    Automation when new status is Resolved:
+      - resolved_date = today
+      - resolution_time_hours = (resolved_date - created_date).days * 24
+      (day-level precision; Closed leaves those fields unchanged)
+
+    A rejected change writes nothing – the caller must handle the rollback.
+
+    Returns (success: bool, message: str).
+    """
+    from collaboration.services import log_activity  # late import to avoid circular deps
+
+    current = issue.status.state_name
+
+    # --- Validation phase (same rules as can_change_status) ---
+    if not WorkflowState.objects.filter(state_name=new_status).exists():
+        return False, f"'{new_status}' is not a valid status."
+
+    if new_status not in ALLOWED_TRANSITIONS.get(current, set()):
+        if current == "Closed" and new_status == "Open":
+            return False, "Invalid transition: you cannot move an issue from Closed to Open. There is no next status."
+        return False, f"Invalid transition: you cannot move an issue from '{current}' to '{new_status}'. Next allowed status: Resolved."
+
+    # ADMIN/PM can do any allowed transition
+    role = user.role
+    if role not in ("ADMIN", "PROJECT_MANAGER"):
+        if role == "DEVELOPER":
+            if issue.assigned_to_id != user.user_id:
+                return False, "You can only change status on issues assigned to you."
+            if (current, new_status) not in DEVELOPER_TRANSITIONS:
+                return False, "Your role (DEVELOPER) cannot move an issue from Testing to Resolved."
+        if role == "TESTER":
+            if (current, new_status) not in TESTER_TRANSITIONS:
+                return False, "Your role (TESTER) cannot move an issue from Testing to In Progress."
+
+    # --- Update phase ---
+    old_status = current
+    issue.status = WorkflowState.objects.get(state_name=new_status)
+    issue.updated_date = timezone.now().date()
+
+    if new_status == "Resolved":
+        # Set resolved_date the moment the issue becomes Resolved.
+        issue.resolved_date = timezone.now().date()
+        # Day-level precision: (today - created_date).days * 24 hours
+        resolution_days = (issue.resolved_date - issue.created_date).days
+        issue.resolution_time_hours = resolution_days * 24
+    # If new_status is "Closed", resolved_date and resolution_time_hours
+    # remain exactly as they were (when it turned Resolved).
+
+    issue.save()
+
+    # --- Logging phase ---
+    log_activity(
+        issue=issue,
+        actor=user,
+        action="STATUS_CHANGED",
+        message=f"Status changed from {old_status} to {new_status}",
+        old_value=old_status,
+        new_value=new_status,
+    )
+
+    return True, ""
+ 
+ 

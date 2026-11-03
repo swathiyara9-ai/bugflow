@@ -28,6 +28,12 @@ urlpatterns = [
         views.IssueStatusView.as_view(),
         name="issue-status",
     ),
+    # Get allowed transitions for current user
+    path(
+        "issues/<str:issue_id>/transitions/",
+        views.IssueTransitionsView.as_view(),
+        name="issue-transitions",
+    ),
     # Dashboard summary (role-specific, any logged-in user)
     path(
         "dashboard/summary/",

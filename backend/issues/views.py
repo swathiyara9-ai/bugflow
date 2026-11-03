@@ -47,7 +47,7 @@ from .analytics import (
 from .filters import IssueFilterSet
 from .models import Issue, WorkflowState
 from .serializers import IssueSerializer, WorkflowStateSerializer
-from .services import can_change_status, create_issue_with_next_id
+from .services import can_change_status, change_status, create_issue_with_next_id, allowed_next_statuses
 
 
 def _safe_remove_file(path):
@@ -309,7 +309,7 @@ class IssueStatusView(APIView):
             )
 
         # The single rule function decides allowed / 400 / 403 (see services.py).
-        allowed, http_status, message = can_change_status(request.user, issue, new_status)
+        allowed, http_status, message = change_status(request.user, issue, new_status)
         if not allowed:
             return Response({"detail": message}, status=http_status)
 
@@ -433,3 +433,32 @@ class IssueReportExportView(APIView):
         return response
 
 
+
+"""GET /api/issues/{issue_id}/transitions/ returning current status and allowed next statuses for the current user.
+
+    Returns:
+        ``{"current": "<status>", "allowed": [...]}``
+
+    Role-aware: DEVELOPER only sees transitions for their assigned issues;
+    TESTER sees only Testing->Resolved; ADMIN/PM sees all allowed transitions.
+    Empty list when the user has no permission for any transition.
+    """
+
+class IssueTransitionsView(APIView):
+    """GET /api/issues/{issue_id}/transitions/
+
+    Returns the current status and a list of statuses the current user may
+    move the issue to, role-aware and visibility-scoped.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, issue_id):
+        from django.shortcuts import get_object_or_404
+        from .models import Issue
+        from .services import allowed_next_statuses
+
+        issue = get_object_or_404(Issue, issue_id=issue_id)
+        current = issue.status.state_name
+        allowed = allowed_next_statuses(request.user, issue)
+
+        return Response({"current": current, "allowed": allowed}, status=200)
