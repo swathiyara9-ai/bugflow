@@ -1,18 +1,9 @@
 """
-Server-side filters for GET /api/issues/ (Phase 4.1).
+Server-side filters for GET /api/issues/ (Phase 4.1, Milestone 2).
 
 django-filter handles the exact-match params; DRF's SearchFilter (declared on
 the view) handles ?search= over title / issue_id. All filters combine with
 AND because a FilterSet applies every matching filter in turn.
-
-Two deliberate choices:
-- assigned_to and created_by also accept the value "me" (the logged-in user),
-  so the frontend never needs to know its own user id.
-- Every filter is a CharFilter on purpose. django-filter's default for a
-  foreign key would be a ModelChoiceFilter, where an unknown id makes the
-  form invalid and the filter is silently skipped. With a CharFilter an
-  unknown value (PRJ-999, "Banana", USR-999) is a normal string that simply
-  matches nothing -> an empty list, never a 400 (phase 4.1 requirement).
 """
 
 import django_filters
@@ -31,11 +22,10 @@ class IssueFilterSet(django_filters.FilterSet):
     module = django_filters.CharFilter(field_name="component", lookup_expr="icontains")
     assigned_to = django_filters.CharFilter(method="filter_user")
     created_by = django_filters.CharFilter(method="filter_user")
+    sprint = django_filters.CharFilter(field_name="sprint_id")
 
     class Meta:
         model = Issue
-        # Declared filters above win over the auto-generated ones; the list
-        # documents the supported query params.
         fields = [
             "project",
             "issue_type",
@@ -45,6 +35,7 @@ class IssueFilterSet(django_filters.FilterSet):
             "module",
             "assigned_to",
             "created_by",
+            "sprint",
         ]
 
     def filter_user(self, queryset, name, value):

@@ -142,8 +142,15 @@ class Issue(models.Model):
         related_name="duplicates",
     )
 
-    # --- sprint (plain text for now; sprint table is a later milestone) ---
-    sprint_id = models.CharField(max_length=20, null=True, blank=True)
+    # --- sprint (foreign key to Sprint, using existing sprint_id database column) ---
+    sprint = models.ForeignKey(
+        "sprints.Sprint",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="issues",
+        db_column="sprint_id",
+    )
 
     class Meta:
         ordering = ["-created_date", "issue_id"]

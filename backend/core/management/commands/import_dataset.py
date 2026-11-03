@@ -1,11 +1,11 @@
 """
 Management command: python manage.py import_dataset
 
-Reads the four CSV files from backend/data/ and loads them into PostgreSQL.
+Reads the CSV files from backend/data/ and loads them into PostgreSQL.
 
-Import order (parents first): workflow_states → users → projects → issues.
+Import order (parents first): workflow_states → users → projects → sprints → issues.
 Idempotent: uses update_or_create on the text primary key so running twice
-does not create duplicates.  Issues with duplicate_of links are handled in
+does not create duplicates. Issues with duplicate_of links are handled in
 a second pass after all issues exist.
 
 See architecture.md §7 and rules.md §6 for the full specification.
@@ -22,6 +22,7 @@ from django.db import transaction
 from accounts.models import User
 from issues.models import Issue, WorkflowState
 from projects.models import Project
+from sprints.models import Sprint
 
 
 DATA_DIR = Path(settings.BASE_DIR) / "data"
@@ -134,6 +135,26 @@ class Command(BaseCommand):
         self.stdout.write(f"  Project: {count} rows")
         return count
 
+    def _import_sprints(self):
+        """Import sprints.csv → Sprint."""
+        path = DATA_DIR / "sprints.csv"
+        count = 0
+        with open(path, encoding="utf-8-sig") as f:
+            for row in csv.DictReader(f):
+                Sprint.objects.update_or_create(
+                    sprint_id=row["sprint_id"].strip(),
+                    defaults={
+                        "project_id": row["project_id"].strip(),
+                        "sprint_name": row["sprint_name"].strip(),
+                        "start_date": _to_date(row["start_date"]),
+                        "end_date": _to_date(row["end_date"]),
+                        "status": row["status"].strip().upper(),
+                    },
+                )
+                count += 1
+        self.stdout.write(f"  Sprint: {count} rows")
+        return count
+
     def _import_issues(self):
         """
         Import issues.csv → Issue.
@@ -209,6 +230,7 @@ class Command(BaseCommand):
         ws_count = self._import_workflow_states()
         user_count = self._import_users()
         proj_count = self._import_projects()
+        sprint_count = self._import_sprints()
         issue_count = self._import_issues()
 
         # --- Summary ---
@@ -217,6 +239,7 @@ class Command(BaseCommand):
         self.stdout.write(f"  WorkflowState : {ws_count}")
         self.stdout.write(f"  User          : {user_count}")
         self.stdout.write(f"  Project       : {proj_count}")
+        self.stdout.write(f"  Sprint        : {sprint_count}")
         self.stdout.write(f"  Issue         : {issue_count}")
 
         # Status breakdown

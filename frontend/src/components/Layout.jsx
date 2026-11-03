@@ -12,8 +12,11 @@
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 
-// Role menus (prd.md section 7). Sprints / Comments / Settings are the
-// "coming in a later milestone" placeholder page.
+// Role menus (prd.md section 7).
+//   - ADMIN: adds Sprints + Backlog; Settings stays a placeholder.
+//   - PROJECT_MANAGER: replaces placeholder Sprints with real /sprints; adds Backlog.
+//   - DEVELOPER + TESTER: get Sprints (read-only); the old Comments placeholder is removed.
+// Settings stays a placeholder for ADMIN.
 const MENUS = {
   ADMIN: [
     { to: '/dashboard', label: 'Dashboard' },
@@ -22,20 +25,23 @@ const MENUS = {
     { to: '/users', label: 'Users' },
     { to: '/reports', label: 'Reports' },
     { to: '/database', label: 'Database' },
+    { to: '/sprints', label: 'Sprints', kind: 'sprints' },
+    { to: '/backlog', label: 'Backlog' },
     { to: '/coming-soon?feature=Settings', label: 'Settings' },
   ],
   PROJECT_MANAGER: [
     { to: '/dashboard', label: 'Dashboard' },
     { to: '/projects', label: 'Projects' },
     { to: '/issues', label: 'Issues', kind: 'issues' },
-    { to: '/coming-soon?feature=Sprints', label: 'Sprints' },
+    { to: '/sprints', label: 'Sprints', kind: 'sprints' },
     { to: '/reports', label: 'Reports' },
+    { to: '/backlog', label: 'Backlog' },
   ],
   DEVELOPER: [
     { to: '/dashboard', label: 'Dashboard' },
     { to: '/my-issues', label: 'My Issues' },
     { to: '/projects', label: 'Projects' },
-    { to: '/coming-soon?feature=Comments', label: 'Comments' },
+    { to: '/sprints', label: 'Sprints', kind: 'sprints' },
   ],
   TESTER: [
     { to: '/dashboard', label: 'Dashboard' },
@@ -43,6 +49,7 @@ const MENUS = {
     { to: '/reported-issues', label: 'Reported Issues' },
     { to: '/my-tests', label: 'My Tests' },
     { to: '/issues', label: 'Issues', kind: 'issues' },
+    { to: '/sprints', label: 'Sprints', kind: 'sprints' },
   ],
 }
 
@@ -58,10 +65,14 @@ export default function Layout() {
 
   // NavLink matches /issues partially, so it would also light up on
   // /issues/new (where the tester's "Report Issue" item belongs instead).
+  // Likewise, /sprints should not stay highlighted when viewing /sprints/:id.
   function linkClass(item) {
     return ({ isActive }) => {
       if (item.kind === 'issues') {
         return isActive && pathname !== '/issues/new' ? 'active' : ''
+      }
+      if (item.kind === 'sprints') {
+        return isActive && pathname !== '/sprints/new' && !pathname.startsWith('/sprints/') ? 'active' : ''
       }
       return isActive ? 'active' : ''
     }

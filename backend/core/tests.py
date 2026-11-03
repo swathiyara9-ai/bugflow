@@ -2,7 +2,8 @@
 Tests for the import_dataset management command.
 
 Verifies: row counts, idempotency (running twice gives the same counts),
-status breakdown, FK integrity, duplicate_of validity, and unassigned issues.
+status breakdown, FK integrity, duplicate_of validity, unassigned issues,
+and sprint integrity (Milestone 2 Chunk 2.5).
 """
 
 from django.core.management import call_command
@@ -14,6 +15,7 @@ from rest_framework.test import APITestCase
 from accounts.models import User
 from issues.models import Issue, WorkflowState
 from projects.models import Project
+from sprints.models import Sprint
 
 
 class ImportDatasetTests(TestCase):
@@ -41,8 +43,26 @@ class ImportDatasetTests(TestCase):
     def test_workflow_state_count(self):
         self.assertEqual(WorkflowState.objects.count(), 5)
 
+    def test_sprint_count(self):
+        """Milestone 2: exactly 48 sprints are loaded from sprints.csv."""
+        self.assertEqual(Sprint.objects.count(), 48)
+
     def test_issue_count(self):
         self.assertEqual(Issue.objects.count(), 750)
+
+    def test_issues_with_sprint_count(self):
+        """Milestone 2: exactly 532 issues are linked to a sprint."""
+        self.assertEqual(Issue.objects.filter(sprint__isnull=False).count(), 532)
+
+    def test_all_issue_sprints_belong_to_project(self):
+        """Every issue's sprint belongs to the same project as the issue."""
+        issues_with_sprint = Issue.objects.filter(sprint__isnull=False).select_related("sprint")
+        for issue in issues_with_sprint:
+            self.assertEqual(
+                issue.project_id,
+                issue.sprint.project_id,
+                f"Issue {issue.issue_id} in project {issue.project_id} has sprint {issue.sprint_id} belonging to project {issue.sprint.project_id}",
+            )
 
     # ------------------------------------------------------------------
     # Status breakdown (from rules.md §6)
@@ -221,4 +241,3 @@ class HealthCheckTests(APITestCase):
         res = self.client.get(reverse("health-check"))
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertEqual(res.data, {"status": "ok", "database": "connected"})
-

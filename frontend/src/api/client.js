@@ -164,8 +164,14 @@ export default api
  * The backend sends {"detail": "..."} or field errors like {"email": ["..."]}.
  */
 export function apiErrorMessage(err, fallback = 'Something went wrong. Please try again.') {
-  const data = err && err.response && err.response.data
-  if (!data) return fallback
+  const response = err && err.response
+  const status = response ? response.status : null
+  const data = response && response.data
+
+  // If the error body is not JSON, show a safe generic message instead of raw text.
+  if (data === undefined || data === null || (typeof data === 'string' && !data.startsWith('{'))) {
+    return status ? `Server error (${status})` : fallback
+  }
   if (typeof data === 'string') return data
   if (data.detail) return data.detail
   // Field errors: take the first message from the first field.

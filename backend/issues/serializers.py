@@ -10,6 +10,7 @@ Notes on read-only fields (prd.md / architecture.md):
 - status changes only through the dedicated status endpoint.
 - assigned_to changes only through the assign endpoint.
 - created_by, created_date, updated_date, resolved_date are server-controlled.
+- sprint and sprint_name change only through sprint assign/remove endpoints.
 """
 
 from rest_framework import serializers
@@ -47,6 +48,8 @@ class IssueSerializer(serializers.ModelSerializer):
     # "module" is a read/write alias of the DB column "component".
     # module wins when both are sent (it is declared after component).
     module = serializers.CharField(source="component", required=False, allow_blank=True, max_length=100)
+    sprint = serializers.CharField(source="sprint_id", read_only=True, allow_null=True)
+    sprint_name = serializers.CharField(source="sprint.sprint_name", read_only=True, default=None)
 
     class Meta:
         model = Issue
@@ -76,6 +79,8 @@ class IssueSerializer(serializers.ModelSerializer):
             "steps_to_reproduce",
             "expected_result",
             "actual_result",
+            "sprint",
+            "sprint_name",
         ]
         # These are never set from client input (see module docstring).
         read_only_fields = [
@@ -86,6 +91,8 @@ class IssueSerializer(serializers.ModelSerializer):
             "created_date",
             "updated_date",
             "resolved_date",
+            "sprint",
+            "sprint_name",
         ]
 
     def get_priority_label(self, obj):

@@ -52,6 +52,7 @@ INSTALLED_APPS = [
     # Project apps
     "accounts",
     "projects",
+    "sprints",
     "issues",
     "collaboration",
     "core",

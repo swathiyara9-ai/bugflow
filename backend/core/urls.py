@@ -16,6 +16,8 @@ urlpatterns = [
     path("system/status/", views.system_status, name="system-status"),
     # Auth + user management (accounts app)
     path("", include("accounts.urls")),
+    # Sprints + backlog (sprints app)
+    path("", include("sprints.urls")),
     # Issues + workflow states (issues app)
     path("", include("issues.urls")),
     # Projects (projects app)
