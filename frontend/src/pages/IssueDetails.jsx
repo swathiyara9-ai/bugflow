@@ -14,7 +14,6 @@ import { useAuth } from '../auth/AuthContext'
 import { PriorityBadge, StatusBadge } from '../components/Badges'
 import { priorityMeaning } from '../lib/issueOptions'
 import Modal from '../components/Modal'
-import { allowedNextStatuses } from '../utils/statusRules'
 import CommentsTab from '../components/CommentsTab'
 import AttachmentsTab from '../components/AttachmentsTab'
 import ActivityTimeline from '../components/ActivityTimeline'
@@ -39,6 +38,16 @@ export default function IssueDetails() {
   const [nextStatus, setNextStatus] = useState('')
   const [statusBusy, setStatusBusy] = useState(false)
   const [statusError, setStatusError] = useState('')
+  const [nextOptions, setNextOptions] = useState([])
+
+  const loadTransitions = useCallback(async () => {
+    try {
+      const res = await api.get(`/issues/${id}/transitions/`)
+      setNextOptions(res.data.allowed ?? [])
+    } catch {
+      setNextOptions([])
+    }
+  }, [id])
 
   // Assign modal state
   const [showAssign, setShowAssign] = useState(false)
@@ -87,7 +96,8 @@ export default function IssueDetails() {
   useEffect(() => {
     load()
     loadCounts()
-  }, [load, loadCounts])
+    loadTransitions()
+  }, [load, loadCounts, loadTransitions])
 
   const isAdminOrPM = user.role === 'ADMIN' || user.role === 'PROJECT_MANAGER'
   // A TESTER may only edit issues they created (prd.md section 5).
@@ -95,9 +105,6 @@ export default function IssueDetails() {
 
   // Only the next statuses THIS user may pick; the control hides when empty.
   // A DEVELOPER only gets options on issues assigned to them (assignedToMe).
-  const nextOptions = issue
-    ? allowedNextStatuses(user.role, issue.status, issue.assigned_to === user.user_id)
-    : []
 
   async function handleStatusSubmit(e) {
     e.preventDefault()
@@ -107,6 +114,7 @@ export default function IssueDetails() {
     try {
       const res = await api.post(`/issues/${id}/status/`, { status: nextStatus })
       setIssue(res.data)
+      await loadTransitions()
       setNextStatus('')
     } catch (err) {
       setStatusError(apiErrorMessage(err, 'Could not update the status.'))

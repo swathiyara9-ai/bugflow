@@ -19,7 +19,6 @@
  *   anything else     []
  */
 export function allowedNextStatuses(role, status, assignedToMe) {
-  // DEVELOPER: two steps, and only on their own assigned issue.
   if (role === 'DEVELOPER') {
     if (!assignedToMe) return []
     if (status === 'Open') return ['In Progress']
@@ -27,19 +26,17 @@ export function allowedNextStatuses(role, status, assignedToMe) {
     return []
   }
 
-  // TESTER: verifies the fix (or sends it back).
   if (role === 'TESTER') {
-    if (status === 'Testing') return ['Resolved', 'In Progress']
+    if (status === 'Testing') return ['Resolved']
     return []
   }
 
-  // ADMIN and PROJECT_MANAGER: any step of the workflow, including closing.
   if (role === 'ADMIN' || role === 'PROJECT_MANAGER') {
     if (status === 'Open') return ['In Progress']
     if (status === 'In Progress') return ['Testing']
-    if (status === 'Testing') return ['Resolved', 'In Progress']
+    if (status === 'Testing') return ['Resolved']
     if (status === 'Resolved') return ['Closed']
-    return [] // Closed has no next step
+    return []
   }
 
   return []

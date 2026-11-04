@@ -17,7 +17,9 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import api, { apiErrorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { PriorityBadge, SeverityBadge, StatusBadge, TypeBadge } from '../components/Badges'
-import { allowedNextStatuses } from '../utils/statusRules'
+/* Status-transition helpers have been moved to the backend.
+ * The UI now uses GET /issues/{id}/transitions() via the api client.
+ */
 import Modal from '../components/Modal'
 
 const COLUMNS = [
@@ -63,30 +65,31 @@ export default function SprintDetail() {
   const [assignBusy, setAssignBusy] = useState(false)
   const [assignError, setAssignError] = useState('')
 
-  const requestSeq = useRef(0)
+  const sprintRequestSeq = useRef(0)
+  const boardRequestSeq = useRef(0)
 
   const loadSprint = useCallback(async () => {
-    const seq = ++requestSeq.current
+    const seq = ++sprintRequestSeq.current
     setLoading(true)
     setError('')
     try {
       const res = await api.get(`/sprints/${id}/`)
-      if (seq !== requestSeq.current) return
+      if (seq !== sprintRequestSeq.current) return
       setSprint(res.data)
     } catch (err) {
-      if (seq !== requestSeq.current) return
+      if (seq !== sprintRequestSeq.current) return
       setError(apiErrorMessage(err, 'Could not load sprint.'))
     } finally {
-      if (seq === requestSeq.current) setLoading(false)
+      if (seq === sprintRequestSeq.current) setLoading(false)
     }
   }, [id])
 
   const loadBoard = useCallback(async () => {
-    const seq = ++requestSeq.current
+    const seq = ++boardRequestSeq.current
     setBoardLoading(true)
     try {
       const res = await api.get(`/sprints/${id}/board/`)
-      if (seq !== requestSeq.current) return
+      if (seq !== boardRequestSeq.current) return
       const data = res.data
       setBoard({
         todo: data.todo ?? [],
@@ -94,10 +97,10 @@ export default function SprintDetail() {
         done: data.done ?? [],
       })
     } catch (err) {
-      if (seq !== requestSeq.current) return
+      if (seq !== boardRequestSeq.current) return
       setError(apiErrorMessage(err, 'Could not load board.'))
     } finally {
-      if (seq === requestSeq.current) setBoardLoading(false)
+      if (seq === boardRequestSeq.current) setBoardLoading(false)
     }
   }, [id])
 
@@ -109,8 +112,13 @@ export default function SprintDetail() {
       if (backlogSearch) params.set('search', backlogSearch)
       const res = await api.get(`/backlog/?${params.toString()}`)
       const data = res.data
-      const issues = Array.isArray(data) ? data : data.results ?? data
-      setBacklog(issues.filter((i) => !i.sprint || i.sprint !== id))
+      const cols = data.columns ?? data
+
+      setBoard({
+        todo: cols.todo ?? [],
+        in_progress: cols.in_progress ?? [],
+        done: cols.done ?? [],
+      })
     } catch (err) {
       setError(apiErrorMessage(err, 'Could not load backlog.'))
     } finally {

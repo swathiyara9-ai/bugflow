@@ -310,7 +310,7 @@ class IssueStatusView(APIView):
 
         # The single rule function decides allowed / 400 / 403 (see services.py).
         with transaction.atomic():
-            allowed, http_status, message = change_status(request.user, issue, new_status)
+               allowed, http_status, message = change_status(request.user, issue, new_status)
         if not allowed:
             return Response({"detail": message}, status=http_status)
 
@@ -446,7 +446,7 @@ class IssueTransitionsView(APIView):
         from .models import Issue
         from .services import allowed_next_statuses
 
-        issue = get_object_or_404(Issue, issue_id=issue_id)
+        issue = get_object_or_404(_scoped_queryset(request.user), issue_id=issue_id)
         current = issue.status.state_name
         allowed = allowed_next_statuses(request.user, issue)
 
