@@ -36,12 +36,14 @@ const MENUS = {
     { to: '/sprints', label: 'Sprints', kind: 'sprints' },
     { to: '/reports', label: 'Reports' },
     { to: '/backlog', label: 'Backlog' },
-  ],
+     { to: '/settings', label: 'Settings' },
+   ],
   DEVELOPER: [
     { to: '/dashboard', label: 'Dashboard' },
     { to: '/my-issues', label: 'My Issues' },
     { to: '/projects', label: 'Projects' },
     { to: '/sprints', label: 'Sprints', kind: 'sprints' },
+    { to: '/settings', label: 'Settings' },
   ],
   TESTER: [
     { to: '/dashboard', label: 'Dashboard' },
@@ -50,6 +52,7 @@ const MENUS = {
     { to: '/my-tests', label: 'My Tests' },
     { to: '/issues', label: 'Issues', kind: 'issues' },
     { to: '/sprints', label: 'Sprints', kind: 'sprints' },
+    { to: '/settings', label: 'Settings' },
   ],
 }
 

@@ -34,6 +34,7 @@ import ComingSoon from './pages/ComingSoon'
 import Sprints from './pages/Sprints'
 import SprintDetail from './pages/SprintDetail'
 import Backlog from './pages/Backlog'
+import Settings from './pages/Settings'
 
 function RootRedirect() {
   const { isAuthenticated, loading } = useAuth()
@@ -127,6 +128,7 @@ export default function App() {
           <Route path="/sprints" element={<Sprints />} />
           <Route path="/sprints/:id" element={<SprintDetail />} />
           <Route path="/backlog" element={<Backlog />} />
+          <Route path="/settings" element={<Settings />} />
           <Route path="/coming-soon" element={<ComingSoon />} />
         </Route>
         {/* Unknown URL -> back to the root redirect */}
