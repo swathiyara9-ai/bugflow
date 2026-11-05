@@ -27,7 +27,52 @@ const COLUMNS = [
   { key: 'in_progress', label: 'In Progress' },
   { key: 'done', label: 'Done' },
 ]
+// Status control for ONE board card.
+// GET /issues/<id>/transitions/ tells us which next statuses this user may pick,
+// so the workflow rules live in one place only: the backend.
+function CardStatusControl({ issueId, status, onChanged }) {
+  const [allowed, setAllowed] = useState([])
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
 
+  useEffect(() => {
+    let ignore = false
+    api
+      .get(`/issues/${issueId}/transitions/`)
+      .then((res) => { if (!ignore) setAllowed(res.data.allowed ?? []) })
+      .catch(() => { if (!ignore) setAllowed([]) })
+    return () => { ignore = true }
+  }, [issueId, status])
+
+  const move = async (nextStatus) => {
+    if (!nextStatus) return
+    setBusy(true)
+    setMessage('')
+    try {
+      await api.post(`/issues/${issueId}/status/`, { status: nextStatus })
+      await onChanged()
+    } catch (err) {
+      setMessage(apiErrorMessage(err, 'Could not change status.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (allowed.length === 0 && !message) return null
+  return (
+    <div className="board-card-status">
+      {allowed.length > 0 && (
+        <select value="" disabled={busy} onChange={(e) => move(e.target.value)}>
+          <option value="">Move to...</option>
+          {allowed.map((s) => (
+            <option key={s} value={s}>{s}</option>
+          ))}
+        </select>
+      )}
+      {message && <div className="alert alert-error">{message}</div>}
+    </div>
+  )
+}
 export default function SprintDetail() {
   const { id } = useParams()
   const { user } = useAuth()
@@ -91,10 +136,11 @@ export default function SprintDetail() {
       const res = await api.get(`/sprints/${id}/board/`)
       if (seq !== boardRequestSeq.current) return
       const data = res.data
+      const cols = data.columns ?? data
       setBoard({
-        todo: data.todo ?? [],
-        in_progress: data.in_progress ?? [],
-        done: data.done ?? [],
+        todo: cols.todo ?? [],
+        in_progress: cols.in_progress ?? [],
+        done: cols.done ?? [],
       })
     } catch (err) {
       if (seq !== boardRequestSeq.current) return
@@ -112,19 +158,18 @@ export default function SprintDetail() {
       if (backlogSearch) params.set('search', backlogSearch)
       const res = await api.get(`/backlog/?${params.toString()}`)
       const data = res.data
-      const cols = data.columns ?? data
-
-      setBoard({
-        todo: cols.todo ?? [],
-        in_progress: cols.in_progress ?? [],
-        done: cols.done ?? [],
-      })
+      const issues = Array.isArray(data) ? data : data.results ?? data
+      setBacklog(issues.filter((i) => !i.sprint || i.sprint !== id))
     } catch (err) {
       setError(apiErrorMessage(err, 'Could not load backlog.'))
     } finally {
       setBacklogLoading(false)
     }
   }, [isManage, sprint, id, backlogSearch])
+  const refreshAll = async () => {
+    await loadBoard()
+    await loadSprint()
+  }
 
   useEffect(() => {
     loadSprint()
@@ -155,24 +200,9 @@ export default function SprintDetail() {
     })
   }
 
-  const nextStatusOptions = (card) => {
-    if (isReadOnly) return []
-    const assignedToMe = card.assigned_to_name
-      ? card.assigned_to_name === user.display_name
-      : false
-    return allowedNextStatuses(user.role, card.status, assignedToMe)
-  }
 
-  const handleStatusChange = async (card, nextStatus) => {
-    if (isReadOnly) return
-    try {
-      await api.post(`/issues/${card.issue_id}/status/`, { status: nextStatus })
-      await loadBoard()
-      await loadSprint()
-    } catch (err) {
-      setError(apiErrorMessage(err, 'Could not change status.'))
-    }
-  }
+
+
 
   const handleStart = async () => {
     setStartBusy(true)
@@ -516,27 +546,12 @@ export default function SprintDetail() {
                             <span>{card.assigned_to_name || 'Unassigned'}</span>
                             <span className="muted">{formatDate(card.updated_date || card.created_date)}</span>
                           </div>
-                          {!isCompleted && !isReadOnly && (
-                            <div className="board-card-status">
-                              <label>Move to:</label>
-                              <select
-                                value=""
-                                onChange={(e) => {
-                                  const ns = e.target.value
-                                  if (ns) {
-                                    handleStatusChange(card, ns)
-                                    e.target.value = ''
-                                  }
-                                }}
-                              >
-                                <option value="">Select status</option>
-                                {nextStatusOptions(card).map((s) => (
-                                  <option key={s} value={s}>
-                                    {s}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
+                          {!isCompleted && (
+                            <CardStatusControl
+                              issueId={card.issue_id}
+                              status={card.status}
+                              onChanged={refreshAll}
+                            />
                           )}
                           {isManage && !isCompleted && (
                             <button
