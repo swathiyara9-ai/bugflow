@@ -1,0 +1,607 @@
+{
+  "info": {
+    "name": "BugFlow M3 Day 1",
+    "description": "Postman collection for BugFlow Milestone 3 Day 1 (issue CRUD, role scoping, transitions, project list). Import in Postman, then run the 'Login as ...' requests first to auto-fill the token variables. Set {{demoPassword}} to your .env DEMO_PASSWORD (no real passwords are stored here).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8000/api"
+    },
+    {
+      "key": "demoPassword",
+      "value": "PUT_YOUR_DEMO_PASSWORD_HERE"
+    },
+    {
+      "key": "adminToken",
+      "value": ""
+    },
+    {
+      "key": "pmToken",
+      "value": ""
+    },
+    {
+      "key": "devToken",
+      "value": ""
+    },
+    {
+      "key": "testerToken",
+      "value": ""
+    },
+    {
+      "key": "projectId",
+      "value": "PRJ-001"
+    },
+    {
+      "key": "issueId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Login as Admin",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/auth/login/",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "auth",
+            "login",
+            ""
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"alex.morgan@example.org\",\n  \"password\": \"{{demoPassword}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 200) {\n  pm.collectionVariables.set('adminToken', pm.response.json().access);\n}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Login as Project Manager",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/auth/login/",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "auth",
+            "login",
+            ""
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"jordan.lee@example.org\",\n  \"password\": \"{{demoPassword}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 200) {\n  pm.collectionVariables.set('pmToken', pm.response.json().access);\n}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Login as Developer",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/auth/login/",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "auth",
+            "login",
+            ""
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"riley.chen@example.org\",\n  \"password\": \"{{demoPassword}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 200) {\n  pm.collectionVariables.set('devToken', pm.response.json().access);\n}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Login as Tester",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/auth/login/",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "auth",
+            "login",
+            ""
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"sarah.tester@example.org\",\n  \"password\": \"{{demoPassword}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 200) {\n  pm.collectionVariables.set('testerToken', pm.response.json().access);\n}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Display All Issues (GET)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{devToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/issues/",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "issues"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Create Issue",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{devToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/issues/",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "issues"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"Test issue from Postman\",\n  \"description\": \"Created via Postman collection\",\n  \"issue_type\": \"Bug\",\n  \"severity\": \"High\",\n  \"priority\": \"P1\",\n  \"project\": \"PRJ-001\",\n  \"module\": \"Test\"\n}"
+        }
+      },
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (pm.response.code === 201) {\n  pm.collectionVariables.set('issueId', pm.response.json().issue_id);\n}"
+        ]
+      }
+    },
+    {
+      "name": "Display Single Issue (GET)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{devToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/issues/{{issueId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "issues",
+            "{{issueId}}"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Update Issue (PATCH)",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/issues/{{issueId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "issues",
+            "{{issueId}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"status\": \"In Progress\"\n}"
+        }
+      },
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (pm.response.code !== 200) { pm.test('Update failed', 'Status code: ' + pm.response.code); }"
+        ]
+      }
+    },
+    {
+      "name": "Delete Issue",
+      "request": {
+        "method": "DELETE",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/issues/{{issueId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "issues",
+            "{{issueId}}"
+          ]
+        }
+      },
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (pm.response.code === 204) { pm.test('Issue deleted', '204 No Content'); }"
+        ]
+      }
+    },
+    {
+      "name": "Get Project List",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{devToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/projects/",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "projects"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Get Workflow States",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{devToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/workflow-states/",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "workflow-states"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Get Issue Transitions",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{devToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/issues/{{issueId}}/transitions/",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "issues",
+            "{{issueId}},transitions"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Display All Issues (GET)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{devToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/issues/",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "issues"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Create Issue",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{devToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/issues/",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "issues"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"Test issue from Postman\",\n  \"description\": \"Created via Postman collection\",\n  \"issue_type\": \"Bug\",\n  \"severity\": \"High\",\n  \"priority\": \"P1\",\n  \"project\": \"PRJ-001\",\n  \"module\": \"Test\"\n}"
+        }
+      },
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (pm.response.code === 201) {\n  pm.collectionVariables.set('issueId', pm.response.json().issue_id);\n}"
+        ]
+      }
+    },
+    {
+      "name": "Display Single Issue (GET)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{devToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/issues/{{issueId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "issues",
+            "{{issueId}}"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Update Issue (PATCH)",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/issues/{{issueId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "issues",
+            "{{issueId}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"status\": \"In Progress\"\n}"
+        }
+      },
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (pm.response.code !== 200) { pm.test('Update failed', 'Status code: ' + pm.response.code); }"
+        ]
+      }
+    },
+    {
+      "name": "Delete Issue",
+      "request": {
+        "method": "DELETE",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/issues/{{issueId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "issues",
+            "{{issueId}}"
+          ]
+        }
+      },
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (pm.response.code === 204) { pm.test('Issue deleted', '204 No Content'); }"
+        ]
+      }
+    },
+    {
+      "name": "Get Project List",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{devToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/projects/",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "projects"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Get Workflow States",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{devToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/workflow-states/",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "workflow-states"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Get Issue Transitions",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{devToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/issues/{{issueId}}/transitions/",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "issues",
+            "{{issueId}},transitions"
+          ]
+        }
+      }
+    }
+  ]
+}

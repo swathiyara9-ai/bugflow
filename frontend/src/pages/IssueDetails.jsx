@@ -4,7 +4,8 @@
  * Displays the full issue (ID, priority, title, status, project, type, severity,
  * module, environment, business impact, steps to reproduce, assignee, dates),
  * forward-only status updates, assign and delete modals for ADMIN and PM,
- * and tabbed navigation: Details, Comments (n), Attachments (n), Activity History.
+ * tabbed navigation (Details, Comments, Attachments, Activity History),
+ * and a dedicated GitHub section showing linked commits with a Link Commit modal.
  */
 
 import { useCallback, useEffect, useState } from 'react'
@@ -39,6 +40,20 @@ export default function IssueDetails() {
   const [statusBusy, setStatusBusy] = useState(false)
   const [statusError, setStatusError] = useState('')
   const [nextOptions, setNextOptions] = useState([])
+
+  // GitHub references state
+  const [githubRefs, setGithubRefs] = useState([])
+  const [ghLoading, setGhLoading] = useState(true)
+  const [ghError, setGhError] = useState('')
+
+  // Link Commit modal state
+  const [showLinkModal, setShowLinkModal] = useState(false)
+  const [repos, setRepos] = useState([])
+  const [linkRepo, setLinkRepo] = useState('')
+  const [linkSha, setLinkSha] = useState('')
+  const [linkMessage, setLinkMessage] = useState('')
+  const [linkBusy, setLinkBusy] = useState(false)
+  const [linkError, setLinkError] = useState('')
 
   const loadTransitions = useCallback(async () => {
     try {
@@ -93,18 +108,43 @@ export default function IssueDetails() {
     }
   }, [id])
 
+  const loadGitHubRefs = useCallback(async () => {
+    setGhLoading(true)
+    setGhError('')
+    try {
+      const res = await api.get(`/issues/${id}/github/`)
+      setGithubRefs(Array.isArray(res.data) ? res.data : [])
+    } catch (err) {
+      setGhError(apiErrorMessage(err, 'Could not load GitHub references.'))
+    } finally {
+      setGhLoading(false)
+    }
+  }, [id])
+
+  async function loadRepos() {
+    try {
+      const res = await api.get('/github/repos/')
+      const list = Array.isArray(res.data) ? res.data : []
+      setRepos(list)
+      if (list.length > 0 && !linkRepo) {
+        const first = list[0]
+        setLinkRepo(typeof first === 'string' ? first : first.repo)
+      }
+    } catch (err) {
+      setLinkError(apiErrorMessage(err, 'Could not load connected repositories.'))
+    }
+  }
+
   useEffect(() => {
     load()
     loadCounts()
     loadTransitions()
-  }, [load, loadCounts, loadTransitions])
+    loadGitHubRefs()
+  }, [load, loadCounts, loadTransitions, loadGitHubRefs])
 
   const isAdminOrPM = user.role === 'ADMIN' || user.role === 'PROJECT_MANAGER'
   // A TESTER may only edit issues they created (prd.md section 5).
   const canEdit = isAdminOrPM || (user.role === 'TESTER' && issue?.created_by === user.user_id)
-
-  // Only the next statuses THIS user may pick; the control hides when empty.
-  // A DEVELOPER only gets options on issues assigned to them (assignedToMe).
 
   async function handleStatusSubmit(e) {
     e.preventDefault()
@@ -143,7 +183,6 @@ export default function IssueDetails() {
     setAssignBusy(true)
     setAssignError('')
     try {
-      // Empty string = unassign (the API accepts assigned_to: null)
       const res = await api.post(`/issues/${id}/assign/`, { assigned_to: assignTo || null })
       setIssue(res.data)
       setShowAssign(false)
@@ -164,6 +203,29 @@ export default function IssueDetails() {
       setDeleteError(apiErrorMessage(err, 'Could not delete the issue.'))
     } finally {
       setDeleteBusy(false)
+    }
+  }
+
+  async function handleLinkCommit(e) {
+    e.preventDefault()
+    if (!linkRepo || !linkSha || !linkMessage) return
+    setLinkBusy(true)
+    setLinkError('')
+    try {
+      await api.post('/github/link/', {
+        issue_id: id,
+        repo: linkRepo,
+        commit_sha: linkSha.trim(),
+        commit_message: linkMessage.trim(),
+      })
+      await loadGitHubRefs()
+      setShowLinkModal(false)
+      setLinkSha('')
+      setLinkMessage('')
+    } catch (err) {
+      setLinkError(apiErrorMessage(err, 'Could not link commit to this issue.'))
+    } finally {
+      setLinkBusy(false)
     }
   }
 
@@ -328,6 +390,86 @@ export default function IssueDetails() {
           <div className="tab-details">
             <h3 className="section-title">Description</h3>
             <p className="desc-text">{issue.description || '—'}</p>
+
+            {/* GitHub Integration Section */}
+            <div className="github-section" style={{ marginTop: '28px', borderTop: '1px solid var(--border)', paddingTop: '20px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+                <div>
+                  <h3 className="section-title" style={{ margin: 0 }}>GitHub References</h3>
+                  <span className="muted" style={{ fontSize: '12px' }}>Linked commits and pull request changes</span>
+                </div>
+                {isAdminOrPM && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-auto"
+                    onClick={() => {
+                      setLinkError('')
+                      setShowLinkModal(true)
+                      loadRepos()
+                    }}
+                  >
+                    + Link Commit
+                  </button>
+                )}
+              </div>
+
+              {ghLoading && <p className="muted">Loading GitHub references…</p>}
+              {ghError && <div className="alert alert-error">{ghError}</div>}
+
+              {!ghLoading && !ghError && githubRefs.length === 0 && (
+                <p className="muted empty-note">No GitHub references yet.</p>
+              )}
+
+              {!ghLoading && !ghError && githubRefs.length > 0 && (
+                <div className="github-refs-list" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {githubRefs.map((ref) => (
+                    <div
+                      key={ref.id}
+                      className="card"
+                      style={{
+                        padding: '12px 16px',
+                        backgroundColor: '#fafbfc',
+                        border: '1px solid var(--border)',
+                        borderRadius: '6px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: '8px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                          <span style={{ fontWeight: 600, color: 'var(--navy)', fontSize: '13px' }}>
+                            {ref.repo}
+                          </span>
+                          <a
+                            href={ref.commit_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{
+                              fontFamily: 'monospace',
+                              fontSize: '13px',
+                              fontWeight: 600,
+                              color: 'var(--blue)',
+                              textDecoration: 'none',
+                              backgroundColor: '#f1f5f9',
+                              padding: '2px 6px',
+                              borderRadius: '4px',
+                              border: '1px solid #cbd5e1',
+                            }}
+                            title="Open commit on GitHub"
+                          >
+                            {ref.commit_sha ? ref.commit_sha.slice(0, 7) : 'commit'} ↗
+                          </a>
+                        </div>
+                        <span className="muted" style={{ fontSize: '12px' }}>
+                          Linked by {ref.linked_by_name || 'User'} • {new Date(ref.created_at).toLocaleDateString()}
+                        </span>
+                      </div>
+                      <p style={{ margin: '8px 0 0', fontSize: '14px', color: '#334155', whiteSpace: 'pre-wrap' }}>
+                        {ref.commit_message}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
         {tab === 'Comments' && (
@@ -346,6 +488,86 @@ export default function IssueDetails() {
         )}
         {tab === 'Activity History' && <ActivityTimeline issueId={id} />}
       </div>
+
+      {/* Link Commit modal (ADMIN, PM) */}
+      {showLinkModal && (
+        <Modal
+          title="Link GitHub Commit"
+          onClose={() => {
+            setShowLinkModal(false)
+            setLinkError('')
+          }}
+        >
+          <form className="modal-body" onSubmit={handleLinkCommit}>
+            <div className="form-row">
+              <label htmlFor="repo-select">Repository</label>
+              <select
+                id="repo-select"
+                value={linkRepo}
+                onChange={(e) => setLinkRepo(e.target.value)}
+                required
+              >
+                <option value="">-- Select connected repository --</option>
+                {repos.map((r) => {
+                  const val = typeof r === 'string' ? r : r.repo
+                  const label = typeof r === 'string' ? r : `${r.repo} (${r.project_name || r.project_id})`
+                  return (
+                    <option key={val} value={val}>
+                      {label}
+                    </option>
+                  )
+                })}
+              </select>
+            </div>
+
+            <div className="form-row">
+              <label htmlFor="commit-sha">Commit SHA</label>
+              <input
+                id="commit-sha"
+                type="text"
+                value={linkSha}
+                onChange={(e) => setLinkSha(e.target.value)}
+                placeholder="e.g. 7a8b9c0 or full SHA"
+                required
+              />
+            </div>
+
+            <div className="form-row">
+              <label htmlFor="commit-msg">Commit Message</label>
+              <textarea
+                id="commit-msg"
+                rows={3}
+                value={linkMessage}
+                onChange={(e) => setLinkMessage(e.target.value)}
+                placeholder="Commit message headline or summary..."
+                required
+              />
+            </div>
+
+            {linkError && <div className="alert alert-error">{linkError}</div>}
+
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn-secondary btn-auto"
+                onClick={() => {
+                  setShowLinkModal(false)
+                  setLinkError('')
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary btn-auto"
+                disabled={linkBusy || !linkRepo || !linkSha || !linkMessage}
+              >
+                {linkBusy ? 'Linking…' : 'Link Commit'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
 
       {/* Assign modal (ADMIN, PM): Issue ID read-only + Assign To = developers */}
       {showAssign && (

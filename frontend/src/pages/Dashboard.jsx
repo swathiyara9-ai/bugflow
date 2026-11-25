@@ -1,23 +1,22 @@
 /*
- * Dashboard (/dashboard) — Phase 4.2 role-specific dashboards.
- * Calls GET /dashboard/summary/ (the Phase 4.1 API) and renders a different
- * set of cards / chart / tables per role, using the field names EXACTLY as
- * the API returns them (architecture.md section 6).
- * The ADMIN and PM status cards link to /issues?status=<name>, which the
- * issues table reads from the URL (Phase 4.3). Loading, error and empty
- * states are all handled.
+ * Dashboard (/dashboard) — Phase 4.2 role-specific dashboards & M3.4 Admin Analytics.
+ * Calls GET /dashboard/summary/ and (for ADMIN) GET /dashboard/analytics/.
+ * Renders SummaryCard row (Total / Open / Resolved), Status Pie chart, Severity Bar
+ * chart, and Monthly Defect Trend Line chart.
+ * Uses server data dynamically — categories are never hard-coded in React.
+ * Loading, error, and empty states are handled throughout.
  */
 
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import api, { apiErrorMessage } from '../api/client'
 import { PriorityBadge, StatusBadge } from '../components/Badges'
-import { DonutChart } from '../components/Charts'
+import { DonutChart, LineChart, SeverityBarChart, StatusPieChart } from '../components/Charts'
 import SummaryCard from '../components/SummaryCard'
 
 const STATUSES = ['Open', 'In Progress', 'Testing', 'Resolved', 'Closed']
 
-// The shared "Issues by Status" donut (ADMIN + PM), total in the middle.
+// The shared "Issues by Status" donut (PM), total in the middle.
 function StatusDonut({ byStatus }) {
   const data = STATUSES.map((name) => ({ name, value: byStatus[name] || 0 }))
   const total = data.reduce((sum, row) => sum + row.value, 0)
@@ -88,25 +87,106 @@ export default function Dashboard() {
 }
 
 /* ------------------------------------------------------------------ */
-/* ADMIN: totals for everything + two "recent" tables                  */
+/* ADMIN: SummaryCards + 3 Charts (Pie, Bar, Line) + 2 Recent Tables  */
 /* ------------------------------------------------------------------ */
 
 function AdminDashboard({ data }) {
+  const [analytics, setAnalytics] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let alive = true
+    api
+      .get('/dashboard/analytics/')
+      .then((res) => {
+        if (alive) setAnalytics(res.data)
+      })
+      .catch((err) => {
+        if (alive) setError(apiErrorMessage(err, 'Could not load analytics.'))
+      })
+      .finally(() => {
+        if (alive) setLoading(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  if (loading) {
+    return (
+      <div className="center-note" style={{ padding: '2rem' }}>
+        Loading dashboard analytics…
+      </div>
+    )
+  }
+
+  if (error) {
+    return <div className="alert alert-error">{error}</div>
+  }
+
+  if (!analytics) return null
+
+  // Derive chart data dynamically from server response (never hard-coded categories)
+  const statusPieData = Object.entries(analytics.by_status || {}).map(([name, value]) => ({
+    name,
+    value,
+  }))
+
+  const severityBarData = Object.entries(analytics.by_severity || {}).map(([name, count]) => ({
+    name,
+    count,
+  }))
+
+  const createdRows = analytics.trends?.created_per_month || []
+  const resolvedRows = analytics.trends?.resolved_per_month || []
+  const resolvedMap = resolvedRows.reduce((acc, row) => {
+    acc[row.month] = row.count
+    return acc
+  }, {})
+
+  const trendsLineData = createdRows.map((row) => ({
+    month: row.month,
+    created: row.count,
+    resolved: resolvedMap[row.month] !== undefined ? resolvedMap[row.month] : 0,
+  }))
+
   return (
     <>
       <div className="stat-grid">
-        <SummaryCard label="Total Users" value={data.total_users} to="/users" tone="In Progress" />
-        <SummaryCard label="Total Projects" value={data.total_projects} to="/projects" tone="In Progress" />
-        <SummaryCard label="Total Issues" value={data.total_issues} tone="Total" />
-        <StatusCards byStatus={data.by_status} />
+        <SummaryCard label="Total Issues" value={analytics.total_issues} tone="Total" />
+        <SummaryCard
+          label="Open Issues"
+          value={analytics.total_open}
+          to="/issues?status=Open"
+          tone="Open"
+        />
+        <SummaryCard
+          label="Resolved Issues"
+          value={analytics.total_resolved}
+          to="/issues?status=Resolved"
+          tone="Resolved"
+        />
       </div>
 
-      <div className="card">
-        <h2 className="card-title">Issues by Status</h2>
-        <StatusDonut byStatus={data.by_status} />
+      <div className="two-col" style={{ marginTop: '1.5rem' }}>
+        <div className="card">
+          <h2 className="card-title">Issue Status Distribution</h2>
+          <StatusPieChart data={statusPieData} />
+        </div>
+
+        <div className="card">
+          <h2 className="card-title">Issues by Severity</h2>
+          <SeverityBarChart data={severityBarData} />
+        </div>
       </div>
 
-      <div className="two-col">
+      <div className="card" style={{ marginTop: '1.5rem' }}>
+        <h2 className="card-title">Monthly Defect Trends (Last 12 Months)</h2>
+        <LineChart data={trendsLineData} />
+      </div>
+
+      <div className="two-col" style={{ marginTop: '1.5rem' }}>
         <div className="card">
           <div className="card-head">
             <h2 className="card-title">Recent Issues</h2>
@@ -336,5 +416,3 @@ function TesterDashboard({ data }) {
     </>
   )
 }
-
-

@@ -1499,3 +1499,1205 @@ class PriorityDataMigrationTests(TestCase):
         finally:
             self._migrate([("issues", "0003_alter_issue_environment_alter_issue_priority")])
 
+
+# ==========================================================================
+# M3.1 - Latency guard, issue ID format, role scoping
+# ==========================================================================
+
+class IssueM31Tests(IssueTestFixture, APITestCase):
+    """Phase 3.1 audit tests: latency, issue_id format, role scoping."""
+
+    def test_issue_id_format(self):
+        # BUG-xxxxx format with 5-digit zero-padded number
+        self.login(self.admin)
+        res = self.client.post(
+            reverse("issue-list-create"),
+            self.valid_payload(priority="P1"),
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        issue_id = res.data["issue_id"]
+        self.assertTrue(
+            issue_id.startswith("BUG-"),
+            f"Issue ID {issue_id} must start with BUG-",
+        )
+        # Verify it's 5 digits after BUG-
+        number_part = issue_id.split("-")[1]
+        self.assertTrue(
+            number_part.isdigit() and len(number_part) == 5,
+            f"Issue ID {issue_id} must have exactly 5 digits after BUG-",
+        )
+
+    def test_list_uses_select_related(self):
+        # Verify the list endpoint uses select_related by checking query count
+        from django.test.utils import CaptureQueriesContext
+        from django.db import connection
+        self.make_issue()
+        self.login(self.admin)
+        with CaptureQueriesContext(connection) as ctx:
+            res = self.client.get(reverse("issue-list-create"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        # Should be efficient (auth + count + select_related query <= 5 queries)
+        self.assertLessEqual(len(ctx.captured_queries), 5)
+
+    def test_developer_list_scoped_to_assigned(self):
+        # DEVELOPER should only see issues assigned to them
+        self.login(self.dev)
+        # Create an issue assigned to dev2
+        issue_other = self.make_issue(assigned_to=self.dev2)
+        # Create an issue assigned to dev
+        issue_mine = self.make_issue(assigned_to=self.dev)
+        res = self.client.get(reverse("issue-list-create"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        data = res.data
+        # Count issues returned for developer
+        returned_ids = [row["issue_id"] for row in data["results"]]
+        # dev's own issues should appear
+        self.assertIn(issue_mine.issue_id, returned_ids)
+        # dev should NOT see dev2's issues
+        self.assertNotIn(issue_other.issue_id, returned_ids)
+
+    def test_tester_list_all_issues(self):
+        # TESTER should see all issues (not just assigned)
+        self.make_issue()
+        self.login(self.tester)
+        res = self.client.get(reverse("issue-list-create"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertGreaterEqual(len(res.data["results"]), 1)
+
+    def test_pm_list_all_issues(self):
+        # PROJECT_MANAGER should see all issues
+        self.make_issue()
+        self.login(self.pm)
+        res = self.client.get(reverse("issue-list-create"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertGreaterEqual(len(res.data["results"]), 1)
+
+    def test_admin_list_all_issues(self):
+        # ADMIN should see all issues
+        self.make_issue()
+        self.login(self.admin)
+        res = self.client.get(reverse("issue-list-create"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertGreaterEqual(len(res.data["results"]), 1)
+
+    def test_create_issue_missing_required_fields(self):
+        # Create issue without required fields should fail
+        self.login(self.tester)
+        payload = {
+            "title": "Incomplete issue",
+            # missing description, issue_type, severity, priority, project
+        }
+        res = self.client.post(reverse("issue-list-create"), payload, format="json")
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_create_issue_unauthenticated(self):
+        # Unauthenticated create should fail
+        res = self.client.post(
+            reverse("issue-list-create"),
+            self.valid_payload(),
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+class IssueM31LatencyTests(IssueTestFixture, APITestCase):
+    """Latency guard tests using assertNumQueries to ensure efficient queries."""
+
+    def test_list_query_count_under_load(self):
+        # Create 750 issues to simulate real dataset size
+        self._create_750_issues()
+        # Login as admin and check query count
+        from django.test.utils import CaptureQueriesContext
+        from django.db import connection
+        self.login(self.admin)
+        with CaptureQueriesContext(connection) as ctx:
+            res = self.client.get(reverse("issue-list-create"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertLessEqual(len(ctx.captured_queries), 50)
+
+    def _create_750_issues(self):
+        # Create 750 issues efficiently in bulk
+        issues = [
+            Issue(
+                issue_id=f"BUG-L{i+1:05d}",
+                title=f"Test issue {i+1}",
+                description=f"Description for issue {i+1}",
+                issue_type="Bug",
+                severity="Medium",
+                priority="P1",
+                status=self.st_open,
+                project=self.project,
+                created_by=self.admin,
+                created_date=date.today(),
+                updated_date=date.today(),
+            )
+            for i in range(750)
+        ]
+        Issue.objects.bulk_create(issues, ignore_conflicts=True)
+
+# ==========================================================================
+# M3.2 - Reporting API, role scoping, assignment, status transition tests
+# ==========================================================================
+
+class ReportingEndpointM32Tests(IssueTestFixture, APITestCase):
+    """M3.2: Test reporting endpoints - issue summary with project filter."""
+
+    def test_report_issue_summary_structure_admin(self):
+        """ADMIN can access issue summary report and gets required structure."""
+        self.make_issue(project=self.project)
+        self.login(self.admin)
+        res = self.client.get(reverse("report-issue-summary"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        data = res.data
+        self.assertIn("total", data)
+        self.assertIn("by_type", data)
+        self.assertIn("by_status", data)
+        self.assertIn("rows", data)
+        # All 5 statuses present
+        for st in ["Open", "In Progress", "Testing", "Resolved", "Closed"]:
+            self.assertIn(st, data["by_status"])
+        # All 5 issue types present
+        for it in ["Bug", "Feature Request", "Enhancement", "Support Ticket", "Technical Debt"]:
+            self.assertIn(it, data["by_type"])
+        # Check rows structure
+        self.assertGreaterEqual(len(data["rows"]), 1)
+        first_row = data["rows"][0]
+        for field in ["issue_id", "title", "issue_type", "priority", "status", "assigned_to_name", "created_date"]:
+            self.assertIn(field, first_row)
+
+    def test_report_issue_summary_pm_scoped(self):
+        """PROJECT_MANAGER can access issue summary report scoped to managed projects."""
+        # self.project is managed by self.pm
+        self.project.project_manager = self.pm
+        self.project.save()
+        self.make_issue(project=self.project, title="PM Managed Issue")
+
+        # Create an unmanaged project
+        other_proj = Project.objects.create(
+            project_id="PRJ-002",
+            project_name="Other Project",
+            description="Other",
+            created_date=date(2024, 1, 1),
+            lifecycle_status="ACTIVE",
+            project_manager=self.admin,
+        )
+        self.make_issue(project=other_proj, title="Other Issue")
+
+        self.login(self.pm)
+        res = self.client.get(reverse("report-issue-summary"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        # PM should only see issues for managed project
+        titles = [r["title"] for r in res.data["rows"]]
+        self.assertIn("PM Managed Issue", titles)
+        self.assertNotIn("Other Issue", titles)
+
+    def test_report_issue_summary_project_filter(self):
+        """ADMIN can filter issue summary report by project ID."""
+        self.make_issue(project=self.project, title="Project 1 Issue")
+        other_proj = Project.objects.create(
+            project_id="PRJ-002",
+            project_name="Second Project",
+            description="Second",
+            created_date=date(2024, 1, 1),
+            lifecycle_status="ACTIVE",
+        )
+        self.make_issue(project=other_proj, title="Project 2 Issue")
+
+        self.login(self.admin)
+        res = self.client.get(
+            reverse("report-issue-summary"),
+            {"project": "PRJ-001"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        titles = [r["title"] for r in res.data["rows"]]
+        self.assertIn("Project 1 Issue", titles)
+        self.assertNotIn("Project 2 Issue", titles)
+
+    def test_report_issue_summary_pm_unmanaged_project_empty(self):
+        """PM filtering by an unmanaged project returns empty report."""
+        self.project.project_manager = self.admin  # unmanaged by self.pm
+        self.project.save()
+        self.make_issue(project=self.project)
+
+        self.login(self.pm)
+        res = self.client.get(
+            reverse("report-issue-summary"),
+            {"project": self.project.project_id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["total"], 0)
+        self.assertEqual(len(res.data["rows"]), 0)
+
+
+class ReportingCSVExportM32Tests(IssueTestFixture, APITestCase):
+    """M3.2: Test CSV export format, headers, content, and injection protection."""
+
+    def test_export_csv_admin_success(self):
+        """ADMIN can download issue summary as CSV."""
+        self.make_issue(project=self.project, title="CSV Test Issue")
+        self.login(self.admin)
+        res = self.client.get(reverse("report-issue-summary-export"))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIn("text/csv", res["Content-Type"])
+        self.assertIn("Content-Disposition", res.headers)
+        self.assertIn('attachment; filename="bugflow-issue-summary.csv"', res.headers["Content-Disposition"])
+
+        # Parse CSV
+        content = res.content.decode("utf-8")
+        reader = csv.reader(io.StringIO(content))
+        rows = list(reader)
+        self.assertGreaterEqual(len(rows), 2)  # header + at least 1 data row
+        expected_header = ["issue_id", "title", "issue_type", "priority", "status", "assigned_to_name", "created_date"]
+        self.assertEqual(rows[0], expected_header)
+        titles = [r[1] for r in rows[1:]]
+        self.assertIn("CSV Test Issue", titles)
+
+    def test_export_csv_pm_scoped(self):
+        """PROJECT_MANAGER can download CSV scoped to managed projects."""
+        self.project.project_manager = self.pm
+        self.project.save()
+        self.make_issue(project=self.project, title="PM CSV Issue")
+
+        other_proj = Project.objects.create(
+            project_id="PRJ-002",
+            project_name="Other Project",
+            description="Other",
+            created_date=date(2024, 1, 1),
+            lifecycle_status="ACTIVE",
+            project_manager=self.admin,
+        )
+        self.make_issue(project=other_proj, title="Other CSV Issue")
+
+        self.login(self.pm)
+        res = self.client.get(reverse("report-issue-summary-export"))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIn("text/csv", res["Content-Type"])
+
+        content = res.content.decode("utf-8")
+        reader = csv.reader(io.StringIO(content))
+        rows = list(reader)
+        titles = [r[1] for r in rows[1:]]
+        self.assertIn("PM CSV Issue", titles)
+        self.assertNotIn("Other CSV Issue", titles)
+
+    def test_export_csv_project_filter(self):
+        """CSV export filters by project ID."""
+        self.make_issue(project=self.project, title="Filter Project 1")
+        other_proj = Project.objects.create(
+            project_id="PRJ-002",
+            project_name="Second Project",
+            description="Second",
+            created_date=date(2024, 1, 1),
+            lifecycle_status="ACTIVE",
+        )
+        self.make_issue(project=other_proj, title="Filter Project 2")
+
+        self.login(self.admin)
+        res = self.client.get(
+            reverse("report-issue-summary-export"),
+            {"project": "PRJ-001"},
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        content = res.content.decode("utf-8")
+        reader = csv.reader(io.StringIO(content))
+        rows = list(reader)
+        titles = [r[1] for r in rows[1:]]
+        self.assertIn("Filter Project 1", titles)
+        self.assertNotIn("Filter Project 2", titles)
+
+    def test_export_csv_injection_protection(self):
+        """CSV export prefixes formula characters (=, +, -, @) with a single quote."""
+        self.make_issue(project=self.project, title="=cmd|' /C calc'!A0")
+        self.login(self.admin)
+        res = self.client.get(reverse("report-issue-summary-export"))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        content = res.content.decode("utf-8")
+        reader = csv.reader(io.StringIO(content))
+        rows = list(reader)
+        titles = [r[1] for r in rows[1:]]
+        # Should be prefixed with a single quote
+        self.assertIn("'=cmd|' /C calc'!A0", titles)
+
+
+class ReportingRoleScopingM32Tests(IssueTestFixture, APITestCase):
+    """M3.2: Test role-based access control for reports."""
+
+    def test_developer_report_summary_403(self):
+        """DEVELOPER cannot access issue summary report."""
+        self.login(self.dev)
+        res = self.client.get(reverse("report-issue-summary"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_developer_report_export_403(self):
+        """DEVELOPER cannot export issue summary CSV."""
+        self.login(self.dev)
+        res = self.client.get(reverse("report-issue-summary-export"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_tester_report_summary_403(self):
+        """TESTER cannot access issue summary report."""
+        self.login(self.tester)
+        res = self.client.get(reverse("report-issue-summary"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_tester_report_export_403(self):
+        """TESTER cannot export issue summary CSV."""
+        self.login(self.tester)
+        res = self.client.get(reverse("report-issue-summary-export"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_unauthenticated_report_summary_401(self):
+        """Unauthenticated request to report summary returns 401."""
+        res = self.client.get(reverse("report-issue-summary"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_unauthenticated_report_export_401(self):
+        """Unauthenticated request to report export returns 401."""
+        res = self.client.get(reverse("report-issue-summary-export"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+class AssignmentAndStatusM32Tests(IssueTestFixture, APITestCase):
+    """M3.2: Test assignment and status-update endpoints with role rules."""
+
+    def test_admin_assign_issue_to_developer(self):
+        """ADMIN can assign any issue to an active developer."""
+        issue = self.make_issue(assigned_to=None)
+        self.login(self.admin)
+        res = self.client.post(
+            reverse("issue-assign", kwargs={"issue_id": issue.issue_id}),
+            {"assigned_to": self.dev.user_id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["assigned_to"], self.dev.user_id)
+        issue.refresh_from_db()
+        self.assertEqual(issue.assigned_to, self.dev)
+
+    def test_pm_assign_issue_to_developer(self):
+        """PROJECT_MANAGER can assign issues to an active developer."""
+        issue = self.make_issue(project=self.project, assigned_to=None)
+        self.login(self.pm)
+        res = self.client.post(
+            reverse("issue-assign", kwargs={"issue_id": issue.issue_id}),
+            {"assigned_to": self.dev.user_id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["assigned_to"], self.dev.user_id)
+
+    def test_developer_cannot_assign_issue_403(self):
+        """DEVELOPER cannot assign issues."""
+        issue = self.make_issue(assigned_to=self.dev)
+        self.login(self.dev)
+        res = self.client.post(
+            reverse("issue-assign", kwargs={"issue_id": issue.issue_id}),
+            {"assigned_to": self.dev2.user_id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_tester_cannot_assign_issue_403(self):
+        """TESTER cannot assign issues."""
+        issue = self.make_issue(assigned_to=None)
+        self.login(self.tester)
+        res = self.client.post(
+            reverse("issue-assign", kwargs={"issue_id": issue.issue_id}),
+            {"assigned_to": self.dev.user_id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_assign_to_non_developer_400(self):
+        """Assigning an issue to a non-developer returns 400."""
+        issue = self.make_issue(assigned_to=None)
+        self.login(self.admin)
+        res = self.client.post(
+            reverse("issue-assign", kwargs={"issue_id": issue.issue_id}),
+            {"assigned_to": self.tester.user_id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("developer", str(res.data).lower())
+
+    def test_assign_closed_issue_400(self):
+        """Closed issues cannot be reassigned - returns 400."""
+        issue = self.make_issue(status=self.st_closed)
+        self.login(self.admin)
+        res = self.client.post(
+            reverse("issue-assign", kwargs={"issue_id": issue.issue_id}),
+            {"assigned_to": self.dev.user_id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("Closed issues cannot be reassigned", str(res.data))
+
+    def test_unassign_developer_success(self):
+        """Setting assigned_to to null unassigns the issue."""
+        issue = self.make_issue(assigned_to=self.dev)
+        self.login(self.admin)
+        res = self.client.post(
+            reverse("issue-assign", kwargs={"issue_id": issue.issue_id}),
+            {"assigned_to": None},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIsNone(res.data["assigned_to"])
+        issue.refresh_from_db()
+        self.assertIsNone(issue.assigned_to)
+
+    def test_valid_status_transition_dev(self):
+        """DEVELOPER can move own assigned issue Open -> In Progress."""
+        issue = self.make_issue(assigned_to=self.dev, status=self.st_open)
+        self.login(self.dev)
+        res = self.client.post(
+            reverse("issue-status", kwargs={"issue_id": issue.issue_id}),
+            {"status": "In Progress"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["status"], "In Progress")
+
+    def test_invalid_status_transition_dev_400(self):
+        """DEVELOPER cannot move Open -> Testing (skipping In Progress)."""
+        issue = self.make_issue(assigned_to=self.dev, status=self.st_open)
+        self.login(self.dev)
+        res = self.client.post(
+            reverse("issue-status", kwargs={"issue_id": issue.issue_id}),
+            {"status": "Testing"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("Invalid transition", str(res.data))
+
+    def test_invalid_status_transition_closed_to_open_400(self):
+        """Closed issues cannot be moved back to Open (forward-only workflow)."""
+        issue = self.make_issue(status=self.st_closed)
+        self.login(self.admin)
+        res = self.client.post(
+            reverse("issue-status", kwargs={"issue_id": issue.issue_id}),
+            {"status": "Open"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("There is no next status", str(res.data))
+
+    def test_dev_cannot_change_unassigned_issue_status_404(self):
+        """DEVELOPER changing status of issue assigned to another dev gets 404."""
+        issue = self.make_issue(assigned_to=self.dev2, status=self.st_open)
+        self.login(self.dev)
+        res = self.client.post(
+            reverse("issue-status", kwargs={"issue_id": issue.issue_id}),
+            {"status": "In Progress"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_tester_cannot_move_open_to_in_progress_403(self):
+        """TESTER cannot move an issue Open -> In Progress."""
+        issue = self.make_issue(status=self.st_open)
+        self.login(self.tester)
+        res = self.client.post(
+            reverse("issue-status", kwargs={"issue_id": issue.issue_id}),
+            {"status": "In Progress"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+# ==========================================================================
+# M3.3 - Project Analytics & Software Quality Monitoring Tests
+# ==========================================================================
+
+class AnalyticsDefectDensityTests(IssueTestFixture, APITestCase):
+    """M3.3: Test defect density endpoint (by_project, by_module, total_issues, total_modules)."""
+
+    def test_defect_density_admin_structure(self):
+        """ADMIN can access defect density with full structure and database aggregations."""
+        self.make_issue(project=self.project, component="Auth")
+        self.make_issue(project=self.project, component="Billing")
+        self.login(self.admin)
+
+        res = self.client.get(reverse("analytics-defect-density"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        data = res.data
+
+        self.assertIn("by_project", data)
+        self.assertIn("by_module", data)
+        self.assertIn("total_issues", data)
+        self.assertIn("total_modules", data)
+
+        self.assertGreaterEqual(len(data["by_project"]), 1)
+        proj_row = data["by_project"][0]
+        for key in ["project_id", "project_name", "issue_count", "module_count", "density"]:
+            self.assertIn(key, proj_row)
+
+        self.assertGreaterEqual(len(data["by_module"]), 1)
+        mod_row = data["by_module"][0]
+        for key in ["project_id", "module", "issue_count"]:
+            self.assertIn(key, mod_row)
+
+        self.assertGreaterEqual(data["total_issues"], 2)
+        self.assertGreaterEqual(data["total_modules"], 2)
+
+    def test_defect_density_pm_scoped(self):
+        """PROJECT_MANAGER only sees defect density for projects they manage."""
+        self.project.project_manager = self.pm
+        self.project.save()
+        self.make_issue(project=self.project, component="PMModule")
+
+        other_proj = Project.objects.create(
+            project_id="PRJ-002",
+            project_name="Other Project",
+            description="Other",
+            created_date=date(2024, 1, 1),
+            lifecycle_status="ACTIVE",
+            project_manager=self.admin,
+        )
+        self.make_issue(project=other_proj, component="OtherModule")
+
+        self.login(self.pm)
+        res = self.client.get(reverse("analytics-defect-density"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+
+        proj_ids = [p["project_id"] for p in res.data["by_project"]]
+        self.assertIn("PRJ-001", proj_ids)
+        self.assertNotIn("PRJ-002", proj_ids)
+
+        modules = [m["module"] for m in res.data["by_module"]]
+        self.assertIn("PMModule", modules)
+        self.assertNotIn("OtherModule", modules)
+
+    def test_defect_density_project_filter(self):
+        """ADMIN can filter defect density by project ID."""
+        self.make_issue(project=self.project, component="ModP1")
+        other_proj = Project.objects.create(
+            project_id="PRJ-002",
+            project_name="Second Project",
+            description="Second",
+            created_date=date(2024, 1, 1),
+            lifecycle_status="ACTIVE",
+        )
+        self.make_issue(project=other_proj, component="ModP2")
+
+        self.login(self.admin)
+        res = self.client.get(
+            reverse("analytics-defect-density"),
+            {"project": "PRJ-001"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        proj_ids = [p["project_id"] for p in res.data["by_project"]]
+        self.assertEqual(proj_ids, ["PRJ-001"])
+
+        modules = [m["module"] for m in res.data["by_module"]]
+        self.assertIn("ModP1", modules)
+        self.assertNotIn("ModP2", modules)
+
+    def test_defect_density_db_query_efficiency(self):
+        """Defect density uses database aggregation and runs in few queries."""
+        from django.test.utils import CaptureQueriesContext
+        from django.db import connection
+
+        self.make_issue(project=self.project, component="Mod1")
+        self.login(self.admin)
+
+        with CaptureQueriesContext(connection) as ctx:
+            res = self.client.get(reverse("analytics-defect-density"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        # Should execute in at most 6 queries (user, projects, modules, counts)
+        self.assertLessEqual(len(ctx.captured_queries), 6)
+
+
+class AnalyticsResolutionTimeTests(IssueTestFixture, APITestCase):
+    """M3.3: Test average resolution time (resolved_date - created_date) in days."""
+
+    def test_resolution_time_admin_structure(self):
+        """ADMIN can access resolution time report with overall and per-project averages."""
+        # Create resolved issue with 5 days difference
+        self.make_issue(
+            project=self.project,
+            created_date=date(2026, 1, 1),
+            resolved_date=date(2026, 1, 6),
+            status=self.st_res,
+        )
+        self.login(self.admin)
+
+        res = self.client.get(reverse("analytics-resolution-time"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        data = res.data
+
+        self.assertIn("overall_avg_days", data)
+        self.assertIn("per_project", data)
+        self.assertGreater(data["overall_avg_days"], 0.0)
+
+        self.assertGreaterEqual(len(data["per_project"]), 1)
+        first_proj = data["per_project"][0]
+        for key in ["project_id", "project_name", "avg_days", "resolved_count"]:
+            self.assertIn(key, first_proj)
+
+    def test_resolution_time_pm_scoped(self):
+        """PROJECT_MANAGER only sees resolution time for managed projects."""
+        self.project.project_manager = self.pm
+        self.project.save()
+        self.make_issue(
+            project=self.project,
+            created_date=date(2026, 1, 1),
+            resolved_date=date(2026, 1, 4),
+            status=self.st_res,
+        )
+
+        other_proj = Project.objects.create(
+            project_id="PRJ-002",
+            project_name="Other Project",
+            description="Other",
+            created_date=date(2024, 1, 1),
+            lifecycle_status="ACTIVE",
+            project_manager=self.admin,
+        )
+        self.make_issue(
+            project=other_proj,
+            created_date=date(2026, 1, 1),
+            resolved_date=date(2026, 1, 11),
+            status=self.st_res,
+        )
+
+        self.login(self.pm)
+        res = self.client.get(reverse("analytics-resolution-time"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+
+        proj_ids = [p["project_id"] for p in res.data["per_project"]]
+        self.assertIn("PRJ-001", proj_ids)
+        self.assertNotIn("PRJ-002", proj_ids)
+
+    def test_resolution_time_project_filter(self):
+        """ADMIN can filter resolution time by project ID."""
+        self.make_issue(
+            project=self.project,
+            created_date=date(2026, 1, 1),
+            resolved_date=date(2026, 1, 3),
+            status=self.st_res,
+        )
+        other_proj = Project.objects.create(
+            project_id="PRJ-002",
+            project_name="Second Project",
+            description="Second",
+            created_date=date(2024, 1, 1),
+            lifecycle_status="ACTIVE",
+        )
+        self.make_issue(
+            project=other_proj,
+            created_date=date(2026, 1, 1),
+            resolved_date=date(2026, 1, 9),
+            status=self.st_res,
+        )
+
+        self.login(self.admin)
+        res = self.client.get(
+            reverse("analytics-resolution-time"),
+            {"project": "PRJ-001"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        proj_ids = [p["project_id"] for p in res.data["per_project"]]
+        self.assertEqual(proj_ids, ["PRJ-001"])
+        self.assertEqual(res.data["overall_avg_days"], 2.0)
+
+    def test_resolution_time_no_resolved_issues_zero(self):
+        """Projects with no resolved issues return 0.0 avg_days."""
+        # Unresolved issue
+        self.make_issue(project=self.project, status=self.st_open, resolved_date=None)
+        self.login(self.admin)
+
+        res = self.client.get(
+            reverse("analytics-resolution-time"),
+            {"project": "PRJ-001"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["overall_avg_days"], 0.0)
+        self.assertEqual(res.data["per_project"][0]["avg_days"], 0.0)
+        self.assertEqual(res.data["per_project"][0]["resolved_count"], 0)
+
+    def test_resolution_time_db_query_efficiency(self):
+        """Resolution time is aggregated entirely in the database."""
+        from django.test.utils import CaptureQueriesContext
+        from django.db import connection
+
+        self.make_issue(
+            project=self.project,
+            created_date=date(2026, 1, 1),
+            resolved_date=date(2026, 1, 5),
+            status=self.st_res,
+        )
+        self.login(self.admin)
+
+        with CaptureQueriesContext(connection) as ctx:
+            res = self.client.get(reverse("analytics-resolution-time"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertLessEqual(len(ctx.captured_queries), 5)
+
+
+class AnalyticsStatusBreakdownTests(IssueTestFixture, APITestCase):
+    """M3.3: Test status breakdown endpoint (open, in_progress, testing, resolved, closed, total)."""
+
+    def test_status_breakdown_admin_all_statuses_present(self):
+        """Status breakdown includes all 5 statuses and total count."""
+        self.make_issue(project=self.project, status=self.st_open)
+        self.make_issue(project=self.project, status=self.st_prog)
+        self.login(self.admin)
+
+        res = self.client.get(reverse("analytics-status-breakdown"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        data = res.data
+
+        expected_keys = ["open", "in_progress", "testing", "resolved", "closed", "total"]
+        for key in expected_keys:
+            self.assertIn(key, data)
+            self.assertIsInstance(data[key], int)
+
+        calculated_sum = data["open"] + data["in_progress"] + data["testing"] + data["resolved"] + data["closed"]
+        self.assertEqual(data["total"], calculated_sum)
+        self.assertGreaterEqual(data["open"], 1)
+        self.assertGreaterEqual(data["in_progress"], 1)
+
+    def test_status_breakdown_empty_project_all_zero(self):
+        """An empty project returns 0 for all 5 statuses and total 0."""
+        empty_proj = Project.objects.create(
+            project_id="PRJ-EMPTY",
+            project_name="Empty Project",
+            description="Empty",
+            created_date=date(2024, 1, 1),
+            lifecycle_status="ACTIVE",
+        )
+        self.login(self.admin)
+
+        res = self.client.get(
+            reverse("analytics-status-breakdown"),
+            {"project": empty_proj.project_id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        data = res.data
+
+        self.assertEqual(data["open"], 0)
+        self.assertEqual(data["in_progress"], 0)
+        self.assertEqual(data["testing"], 0)
+        self.assertEqual(data["resolved"], 0)
+        self.assertEqual(data["closed"], 0)
+        self.assertEqual(data["total"], 0)
+
+    def test_status_breakdown_pm_scoped(self):
+        """PM only sees status breakdown for managed projects."""
+        self.project.project_manager = self.pm
+        self.project.save()
+        self.make_issue(project=self.project, status=self.st_open)
+
+        other_proj = Project.objects.create(
+            project_id="PRJ-002",
+            project_name="Other Project",
+            description="Other",
+            created_date=date(2024, 1, 1),
+            lifecycle_status="ACTIVE",
+            project_manager=self.admin,
+        )
+        self.make_issue(project=other_proj, status=self.st_open)
+
+        self.login(self.pm)
+        res = self.client.get(reverse("analytics-status-breakdown"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        # PM should only count issues in PRJ-001
+        self.assertEqual(res.data["open"], 1)
+        self.assertEqual(res.data["total"], 1)
+
+    def test_status_breakdown_project_filter(self):
+        """ADMIN can filter status breakdown by project ID."""
+        self.make_issue(project=self.project, status=self.st_open)
+        other_proj = Project.objects.create(
+            project_id="PRJ-002",
+            project_name="Second Project",
+            description="Second",
+            created_date=date(2024, 1, 1),
+            lifecycle_status="ACTIVE",
+        )
+        self.make_issue(project=other_proj, status=self.st_open)
+
+        self.login(self.admin)
+        res = self.client.get(
+            reverse("analytics-status-breakdown"),
+            {"project": "PRJ-001"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["total"], 1)
+
+
+class AnalyticsTrendsTests(IssueTestFixture, APITestCase):
+    """M3.3: Test defect trend reports (last 12 months created and resolved)."""
+
+    def test_trends_admin_12_months_present(self):
+        """Trends endpoint returns exactly 12 months in chronological order with all months present."""
+        self.make_issue(
+            project=self.project,
+            created_date=date.today(),
+            resolved_date=date.today(),
+            status=self.st_res,
+        )
+        self.login(self.admin)
+
+        res = self.client.get(reverse("analytics-trends"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        data = res.data
+
+        self.assertIn("created_per_month", data)
+        self.assertIn("resolved_per_month", data)
+
+        self.assertEqual(len(data["created_per_month"]), 12)
+        self.assertEqual(len(data["resolved_per_month"]), 12)
+
+        # Check structure and chronological order
+        created_months = [item["month"] for item in data["created_per_month"]]
+        resolved_months = [item["month"] for item in data["resolved_per_month"]]
+
+        self.assertEqual(created_months, sorted(created_months))
+        self.assertEqual(resolved_months, sorted(resolved_months))
+        self.assertEqual(created_months, resolved_months)
+
+        current_month_str = date.today().strftime("%Y-%m")
+        self.assertEqual(created_months[-1], current_month_str)
+        self.assertEqual(resolved_months[-1], current_month_str)
+
+        # The issue created today should be counted in the last month
+        self.assertGreaterEqual(data["created_per_month"][-1]["count"], 1)
+        self.assertGreaterEqual(data["resolved_per_month"][-1]["count"], 1)
+
+    def test_trends_empty_project_12_months_zero(self):
+        """When an empty project is filtered, all 12 months are present with count 0."""
+        empty_proj = Project.objects.create(
+            project_id="PRJ-EMPTY",
+            project_name="Empty Project",
+            description="Empty",
+            created_date=date(2024, 1, 1),
+            lifecycle_status="ACTIVE",
+        )
+        self.login(self.admin)
+
+        res = self.client.get(
+            reverse("analytics-trends"),
+            {"project": empty_proj.project_id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        data = res.data
+
+        self.assertEqual(len(data["created_per_month"]), 12)
+        self.assertEqual(len(data["resolved_per_month"]), 12)
+
+        for item in data["created_per_month"]:
+            self.assertEqual(item["count"], 0)
+        for item in data["resolved_per_month"]:
+            self.assertEqual(item["count"], 0)
+
+    def test_trends_pm_scoped(self):
+        """PM only sees trends for projects they manage."""
+        self.project.project_manager = self.pm
+        self.project.save()
+        self.make_issue(project=self.project, created_date=date.today())
+
+        other_proj = Project.objects.create(
+            project_id="PRJ-002",
+            project_name="Other Project",
+            description="Other",
+            created_date=date(2024, 1, 1),
+            lifecycle_status="ACTIVE",
+            project_manager=self.admin,
+        )
+        self.make_issue(project=other_proj, created_date=date.today())
+
+        self.login(self.pm)
+        res = self.client.get(reverse("analytics-trends"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+
+        # PM should only see 1 issue for current month
+        self.assertEqual(res.data["created_per_month"][-1]["count"], 1)
+
+    def test_trends_project_filter(self):
+        """ADMIN can filter trends by project ID."""
+        self.make_issue(project=self.project, created_date=date.today())
+        other_proj = Project.objects.create(
+            project_id="PRJ-002",
+            project_name="Second Project",
+            description="Second",
+            created_date=date(2024, 1, 1),
+            lifecycle_status="ACTIVE",
+        )
+        self.make_issue(project=other_proj, created_date=date.today())
+
+        self.login(self.admin)
+        res = self.client.get(
+            reverse("analytics-trends"),
+            {"project": "PRJ-001"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["created_per_month"][-1]["count"], 1)
+
+    def test_trends_db_query_efficiency(self):
+        """Trends endpoint uses database TruncMonth/Count and runs in few queries."""
+        from django.test.utils import CaptureQueriesContext
+        from django.db import connection
+
+        self.make_issue(project=self.project, created_date=date.today())
+        self.login(self.admin)
+
+        with CaptureQueriesContext(connection) as ctx:
+            res = self.client.get(reverse("analytics-trends"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertLessEqual(len(ctx.captured_queries), 5)
+
+
+class AnalyticsRoleScopingTests(IssueTestFixture, APITestCase):
+    """M3.3: Test role-based access control for analytics endpoints (DEVELOPER and TESTER get 403)."""
+
+    def test_developer_defect_density_403(self):
+        """DEVELOPER cannot access defect density."""
+        self.login(self.dev)
+        res = self.client.get(reverse("analytics-defect-density"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_developer_resolution_time_403(self):
+        """DEVELOPER cannot access resolution time."""
+        self.login(self.dev)
+        res = self.client.get(reverse("analytics-resolution-time"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_developer_status_breakdown_403(self):
+        """DEVELOPER cannot access status breakdown."""
+        self.login(self.dev)
+        res = self.client.get(reverse("analytics-status-breakdown"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_developer_trends_403(self):
+        """DEVELOPER cannot access trends."""
+        self.login(self.dev)
+        res = self.client.get(reverse("analytics-trends"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_tester_defect_density_403(self):
+        """TESTER cannot access defect density."""
+        self.login(self.tester)
+        res = self.client.get(reverse("analytics-defect-density"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_tester_resolution_time_403(self):
+        """TESTER cannot access resolution time."""
+        self.login(self.tester)
+        res = self.client.get(reverse("analytics-resolution-time"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_tester_status_breakdown_403(self):
+        """TESTER cannot access status breakdown."""
+        self.login(self.tester)
+        res = self.client.get(reverse("analytics-status-breakdown"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_tester_trends_403(self):
+        """TESTER cannot access trends."""
+        self.login(self.tester)
+        res = self.client.get(reverse("analytics-trends"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_unauthenticated_analytics_401(self):
+        """Unauthenticated requests to analytics endpoints return 401."""
+        for endpoint in [
+            "analytics-defect-density",
+            "analytics-resolution-time",
+            "analytics-status-breakdown",
+            "analytics-trends",
+        ]:
+            res = self.client.get(reverse(endpoint), format="json")
+            self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+class DashboardAnalyticsM34Tests(IssueTestFixture, APITestCase):
+    """M3.4: Test admin dashboard analytics endpoint (GET /api/dashboard/analytics/)."""
+
+    def test_dashboard_analytics_admin_structure(self):
+        """ADMIN gets status counts, severity counts, monthly trends, and totals."""
+        self.make_issue(
+            project=self.project,
+            status=self.st_open,
+            severity="Critical",
+            created_date=date.today(),
+        )
+        self.make_issue(
+            project=self.project,
+            status=self.st_res,
+            severity="High",
+            created_date=date.today(),
+            resolved_date=date.today(),
+        )
+        self.login(self.admin)
+
+        res = self.client.get(reverse("dashboard-analytics"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        data = res.data
+
+        # Top-level keys
+        for key in ["by_status", "by_severity", "trends", "total_issues", "total_resolved", "total_open"]:
+            self.assertIn(key, data)
+
+        # Statuses: all 5 present
+        for st in ["Open", "In Progress", "Testing", "Resolved", "Closed"]:
+            self.assertIn(st, data["by_status"])
+        self.assertEqual(data["by_status"]["Open"], 1)
+        self.assertEqual(data["by_status"]["Resolved"], 1)
+        self.assertEqual(data["by_status"]["In Progress"], 0)
+
+        # Severities: all 4 present
+        for sev in ["Critical", "High", "Medium", "Low"]:
+            self.assertIn(sev, data["by_severity"])
+        self.assertEqual(data["by_severity"]["Critical"], 1)
+        self.assertEqual(data["by_severity"]["High"], 1)
+        self.assertEqual(data["by_severity"]["Medium"], 0)
+        self.assertEqual(data["by_severity"]["Low"], 0)
+
+        # Trends
+        self.assertIn("created_per_month", data["trends"])
+        self.assertIn("resolved_per_month", data["trends"])
+        self.assertEqual(len(data["trends"]["created_per_month"]), 12)
+        self.assertEqual(len(data["trends"]["resolved_per_month"]), 12)
+
+        # Totals
+        self.assertEqual(data["total_issues"], 2)
+        self.assertEqual(data["total_resolved"], 1)
+        self.assertEqual(data["total_open"], 1)
+
+    def test_dashboard_analytics_all_present_rule_when_empty(self):
+        """All 5 statuses, 4 severities, and 12 months are guaranteed present with 0 counts."""
+        empty_proj = Project.objects.create(
+            project_id="PRJ-EMPTY",
+            project_name="Empty Project",
+            description="Empty",
+            created_date=date(2024, 1, 1),
+            lifecycle_status="ACTIVE",
+        )
+        self.login(self.admin)
+
+        res = self.client.get(
+            reverse("dashboard-analytics"),
+            {"project": empty_proj.project_id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        data = res.data
+
+        self.assertEqual(data["total_issues"], 0)
+        self.assertEqual(data["total_resolved"], 0)
+        self.assertEqual(data["total_open"], 0)
+
+        for st in ["Open", "In Progress", "Testing", "Resolved", "Closed"]:
+            self.assertEqual(data["by_status"][st], 0)
+
+        for sev in ["Critical", "High", "Medium", "Low"]:
+            self.assertEqual(data["by_severity"][sev], 0)
+
+        self.assertEqual(len(data["trends"]["created_per_month"]), 12)
+        self.assertEqual(len(data["trends"]["resolved_per_month"]), 12)
+        for item in data["trends"]["created_per_month"]:
+            self.assertEqual(item["count"], 0)
+        for item in data["trends"]["resolved_per_month"]:
+            self.assertEqual(item["count"], 0)
+
+    def test_dashboard_analytics_pm_scoped(self):
+        """PROJECT_MANAGER sees only issues from managed projects."""
+        self.project.project_manager = self.pm
+        self.project.save()
+        self.make_issue(
+            project=self.project,
+            status=self.st_open,
+            severity="Critical",
+            created_date=date.today(),
+        )
+
+        other_proj = Project.objects.create(
+            project_id="PRJ-002",
+            project_name="Other Project",
+            description="Other",
+            created_date=date(2024, 1, 1),
+            lifecycle_status="ACTIVE",
+            project_manager=self.admin,
+        )
+        self.make_issue(
+            project=other_proj,
+            status=self.st_open,
+            severity="Low",
+            created_date=date.today(),
+        )
+
+        self.login(self.pm)
+        res = self.client.get(reverse("dashboard-analytics"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        data = res.data
+
+        # PM only sees the issue in self.project
+        self.assertEqual(data["total_issues"], 1)
+        self.assertEqual(data["total_open"], 1)
+        self.assertEqual(data["by_severity"]["Critical"], 1)
+        self.assertEqual(data["by_severity"]["Low"], 0)
+
+    def test_dashboard_analytics_project_filter(self):
+        """ADMIN can filter dashboard analytics by project ID."""
+        self.make_issue(project=self.project, severity="High", created_date=date.today())
+        other_proj = Project.objects.create(
+            project_id="PRJ-002",
+            project_name="Second Project",
+            description="Second",
+            created_date=date(2024, 1, 1),
+            lifecycle_status="ACTIVE",
+        )
+        self.make_issue(project=other_proj, severity="Medium", created_date=date.today())
+
+        self.login(self.admin)
+        res = self.client.get(
+            reverse("dashboard-analytics"),
+            {"project": "PRJ-001"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["total_issues"], 1)
+        self.assertEqual(res.data["by_severity"]["High"], 1)
+        self.assertEqual(res.data["by_severity"]["Medium"], 0)
+
+    def test_dashboard_analytics_developer_403(self):
+        """DEVELOPER cannot access dashboard analytics."""
+        self.login(self.dev)
+        res = self.client.get(reverse("dashboard-analytics"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_dashboard_analytics_tester_403(self):
+        """TESTER cannot access dashboard analytics."""
+        self.login(self.tester)
+        res = self.client.get(reverse("dashboard-analytics"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_dashboard_analytics_unauthenticated_401(self):
+        """Unauthenticated request returns 401 Unauthorized."""
+        res = self.client.get(reverse("dashboard-analytics"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_dashboard_analytics_db_query_efficiency(self):
+        """Dashboard analytics uses database aggregations and runs in <= 6 queries."""
+        from django.test.utils import CaptureQueriesContext
+        from django.db import connection
+
+        self.make_issue(project=self.project, status=self.st_open, severity="High", created_date=date.today())
+        self.login(self.admin)
+
+        with CaptureQueriesContext(connection) as ctx:
+            res = self.client.get(reverse("dashboard-analytics"), format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertLessEqual(len(ctx.captured_queries), 6)
+

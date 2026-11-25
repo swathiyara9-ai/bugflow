@@ -24,4 +24,6 @@ urlpatterns = [
     path("", include("projects.urls")),
     # Collaboration (comments, attachments, activity)
     path("", include("collaboration.urls")),
+    # GitHub Integration (Phase M3.5)
+    path("", include("githublink.urls")),
 ]

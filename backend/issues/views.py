@@ -10,12 +10,17 @@ Views for the issues app (architecture.md section 6, prd.md section 5 matrix).
 - POST /api/issues/{id}/assign/  assign (ADMIN, PM)
 - POST /api/issues/{id}/status/  change status (per can_change_status)
 - GET  /api/dashboard/summary/   role-specific dashboard data (any logged-in user)
+- GET  /api/dashboard/analytics/ admin/PM dashboard analytics (ADMIN, PM) - M3.4
 - GET  /api/reports/issue-summary/         totals + 50 newest rows (ADMIN, PM)
 - GET  /api/reports/issue-summary/export/  the same rows as a CSV file (ADMIN, PM)
+- GET  /api/analytics/defect-density/      defect density by project and module (ADMIN, PM)
+- GET  /api/analytics/resolution-time/     avg resolution time overall & per project (ADMIN, PM)
+- GET  /api/analytics/status-breakdown/    counts for all 5 statuses (ADMIN, PM)
+- GET  /api/analytics/trends/              last 12 months created and resolved trends (ADMIN, PM)
 
 The status rule lives in issues/services.py (one place). The queryset scoping
 for DEVELOPER lives in get_queryset so every endpoint respects it. The
-aggregated numbers for the dashboard/reports live in issues/analytics.py.
+aggregated numbers for the dashboard/reports/analytics live in issues/analytics.py.
 """
 
 import os
@@ -40,9 +45,14 @@ from .analytics import (
     MAX_REPORT_ROWS,
     counts_by_status,
     counts_by_type,
+    dashboard_analytics,
     dashboard_summary,
+    defect_density_analytics,
     report_queryset,
     report_rows,
+    resolution_time_analytics,
+    status_breakdown_analytics,
+    trends_analytics,
 )
 from .filters import IssueFilterSet
 from .models import Issue, WorkflowState
@@ -310,7 +320,7 @@ class IssueStatusView(APIView):
 
         # The single rule function decides allowed / 400 / 403 (see services.py).
         with transaction.atomic():
-               allowed, http_status, message = change_status(request.user, issue, new_status)
+            allowed, http_status, message = change_status(request.user, issue, new_status)
         if not allowed:
             return Response({"detail": message}, status=http_status)
 
@@ -348,6 +358,16 @@ class DashboardSummaryView(APIView):
 
     def get(self, request):
         return Response(dashboard_summary(request.user))
+
+
+class DashboardAnalyticsView(APIView):
+    """GET /api/dashboard/analytics/?project=<id> — M3.4 admin/PM analytics."""
+
+    permission_classes = [IsAuthenticated, IsAdminOrPM]
+
+    def get(self, request):
+        project = request.query_params.get("project") or None
+        return Response(dashboard_analytics(request.user, project))
 
 
 # The CSV columns are the same fields as the JSON "rows" of the report.
@@ -422,17 +442,6 @@ class IssueReportExportView(APIView):
         return response
 
 
-
-"""GET /api/issues/{issue_id}/transitions/ returning current status and allowed next statuses for the current user.
-
-    Returns:
-        ``{"current": "<status>", "allowed": [...]}``
-
-    Role-aware: DEVELOPER only sees transitions for their assigned issues;
-    TESTER sees only Testing->Resolved; ADMIN/PM sees all allowed transitions.
-    Empty list when the user has no permission for any transition.
-    """
-
 class IssueTransitionsView(APIView):
     """GET /api/issues/{issue_id}/transitions/
 
@@ -451,3 +460,47 @@ class IssueTransitionsView(APIView):
         allowed = allowed_next_statuses(request.user, issue)
 
         return Response({"current": current, "allowed": allowed}, status=200)
+
+
+# ---------------------------------------------------------------------------
+# Milestone 3 Day 3: Project Analytics & Software Quality Monitoring
+# ---------------------------------------------------------------------------
+
+class AnalyticsDefectDensityView(APIView):
+    """GET /api/analytics/defect-density/?project=<id> (ADMIN, PM)."""
+
+    permission_classes = [IsAuthenticated, IsAdminOrPM]
+
+    def get(self, request):
+        project = request.query_params.get("project") or None
+        return Response(defect_density_analytics(request.user, project))
+
+
+class AnalyticsResolutionTimeView(APIView):
+    """GET /api/analytics/resolution-time/?project=<id> (ADMIN, PM)."""
+
+    permission_classes = [IsAuthenticated, IsAdminOrPM]
+
+    def get(self, request):
+        project = request.query_params.get("project") or None
+        return Response(resolution_time_analytics(request.user, project))
+
+
+class AnalyticsStatusBreakdownView(APIView):
+    """GET /api/analytics/status-breakdown/?project=<id> (ADMIN, PM)."""
+
+    permission_classes = [IsAuthenticated, IsAdminOrPM]
+
+    def get(self, request):
+        project = request.query_params.get("project") or None
+        return Response(status_breakdown_analytics(request.user, project))
+
+
+class AnalyticsTrendsView(APIView):
+    """GET /api/analytics/trends/?project=<id> (ADMIN, PM)."""
+
+    permission_classes = [IsAuthenticated, IsAdminOrPM]
+
+    def get(self, request):
+        project = request.query_params.get("project") or None
+        return Response(trends_analytics(request.user, project))

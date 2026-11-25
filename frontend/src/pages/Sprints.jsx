@@ -70,22 +70,21 @@ export default function Sprints() {
     try {
       const res = await api.get('/projects/')
       const list = Array.isArray(res.data) ? res.data : res.data.results ?? []
-      const filtered =
-        user.role === 'PROJECT_MANAGER'
-          ? list.filter((p) => p.project_manager_id === user.user_id)
-          : list
-      setProjects(filtered)
-    } catch {
-      // Non-fatal: create modal will just show no projects.
+      setProjects(list)
+    } catch (err) {
+      console.error('Could not load projects', err)
     } finally {
       setProjectLoading(false)
     }
-  }, [user.role, user.user_id])
+  }, [])
 
   useEffect(() => {
     loadSprints()
-    if (isManage) loadProjects()
-  }, [loadSprints, loadProjects, isManage])
+  }, [loadSprints])
+
+  useEffect(() => {
+    loadProjects()
+  }, [loadProjects])
 
   const handleCreateSubmit = async (e) => {
     e.preventDefault()
@@ -117,7 +116,7 @@ export default function Sprints() {
     }
   }
 
-  if (loading) {
+  if (loading && data === null) {
     return <div className="page center-screen">Loading sprints…</div>
   }
 
@@ -140,6 +139,11 @@ export default function Sprints() {
 
   const sprints = data || []
   const empty = sprints.length === 0
+  const managed = projects.filter(
+    (p) => (p.project_manager_id ?? p.project_manager) === user.user_id,
+  )
+  const createProjects =
+    user.role === 'PROJECT_MANAGER' && managed.length > 0 ? managed : projects
 
   return (
     <div className="page">
@@ -269,7 +273,7 @@ export default function Sprints() {
                 disabled={!isManage}
               >
                 <option value="">Select a project</option>
-                {projects.map((p) => (
+                {createProjects.map((p) => (
                   <option key={p.project_id} value={p.project_id}>
                     {p.project_name}
                   </option>

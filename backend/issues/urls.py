@@ -40,6 +40,12 @@ urlpatterns = [
         views.DashboardSummaryView.as_view(),
         name="dashboard-summary",
     ),
+    # Dashboard analytics (ADMIN, PM) - Phase M3.4
+    path(
+        "dashboard/analytics/",
+        views.DashboardAnalyticsView.as_view(),
+        name="dashboard-analytics",
+    ),
     # Reports (ADMIN, PM)
     path(
         "reports/issue-summary/",
@@ -50,5 +56,26 @@ urlpatterns = [
         "reports/issue-summary/export/",
         views.IssueReportExportView.as_view(),
         name="report-issue-summary-export",
+    ),
+    # Analytics (ADMIN, PM) - Phase M3.3
+    path(
+        "analytics/defect-density/",
+        views.AnalyticsDefectDensityView.as_view(),
+        name="analytics-defect-density",
+    ),
+    path(
+        "analytics/resolution-time/",
+        views.AnalyticsResolutionTimeView.as_view(),
+        name="analytics-resolution-time",
+    ),
+    path(
+        "analytics/status-breakdown/",
+        views.AnalyticsStatusBreakdownView.as_view(),
+        name="analytics-status-breakdown",
+    ),
+    path(
+        "analytics/trends/",
+        views.AnalyticsTrendsView.as_view(),
+        name="analytics-trends",
     ),
 ]

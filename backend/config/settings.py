@@ -55,6 +55,7 @@ INSTALLED_APPS = [
     "sprints",
     "issues",
     "collaboration",
+    "githublink",
     "core",
 ]
 

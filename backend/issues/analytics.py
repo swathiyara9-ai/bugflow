@@ -1,19 +1,26 @@
 """
-Aggregated reporting for the dashboard and the reports API (Phase 4.1).
+Aggregated reporting for the dashboard, reports API (Phase 4.1), project
+analytics & software quality monitoring (Phase M3.3), and admin dashboard
+defect trend visualization (Phase M3.4).
 
-Every number is calculated by the DATABASE (Count / F / annotate / values),
-never by looping over the issue table in Python, so the dashboard stays fast
-even with 750+ rows (phase 4.1 requirement).
+Every number is calculated by the DATABASE (Count / Avg / F / annotate / values),
+never by looping over the issue table in Python, so the dashboard and analytics
+stay fast even with 750+ rows (phase 4.1 / M3.3 / M3.4 requirement).
 
-Two shared rules live here so they exist in exactly ONE place (rules.md 4):
-- by_status always contains ALL FIVE statuses and by_type ALL FIVE issue
-  types, with 0 when nothing matches, so the frontend charts never miss a
-  slice.
+Shared rules living here (rules.md section 4):
+- by_status always contains ALL FIVE statuses, by_type ALL FIVE issue types,
+  and by_severity ALL FOUR severities, with 0 when nothing matches, so the
+  frontend charts never miss a slice.
 - report_queryset() is the ONE place that decides which issues a role may see
-  in reports (ADMIN: everything, PROJECT_MANAGER: only projects they manage).
+  in reports/analytics (ADMIN: everything, PROJECT_MANAGER: only projects they manage).
+- trends_analytics() guarantees ALL 12 months are present in chronological order
+  (0 when nothing matches).
 """
 
-from django.db.models import Count, F, Q
+from datetime import date
+
+from django.db.models import Avg, Count, ExpressionWrapper, F, Q, fields
+from django.db.models.functions import TruncMonth
 
 from accounts.models import User
 from projects.models import Project
@@ -25,6 +32,8 @@ from .serializers import PRIORITY_LABELS
 ALL_STATUSES = ["Open", "In Progress", "Testing", "Resolved", "Closed"]
 # The five issue types in model order - always all present in by_type.
 ALL_ISSUE_TYPES = [choice.value for choice in Issue.IssueType]
+# The four severities in model order - always all present in by_severity.
+ALL_SEVERITIES = ["Critical", "High", "Medium", "Low"]
 
 MAX_RECENT = 5        # dashboard lists: "the 5 newest"
 MAX_REPORT_ROWS = 50  # reports detail table: "the 50 newest rows"
@@ -58,6 +67,15 @@ def counts_by_type(qs):
     return {name: found.get(name, 0) for name in ALL_ISSUE_TYPES}
 
 
+def counts_by_severity(qs):
+    """Count issues in `qs` per severity -> dict with all four severities (M3.4)."""
+    found = {
+        row["severity"]: row["n"]
+        for row in qs.order_by().values("severity").annotate(n=Count("issue_id"))
+    }
+    return {name: found.get(name, 0) for name in ALL_SEVERITIES}
+
+
 def _newest(qs, fields, rename=None):
     """
     The MAX_RECENT newest issues as plain dicts (one query).
@@ -85,7 +103,6 @@ def _status_name_to_plain(rows):
     for row in rows:
         row["status"] = row.pop("status_name")
     return rows
-
 
 
 # ---------------------------------------------------------------------------
@@ -213,7 +230,7 @@ def dashboard_summary(user):
 
 def report_queryset(user, project_id=None):
     """
-    The issues a role may see in the reports - the ONE place for that rule.
+    The issues a role may see in reports / analytics - the ONE place for that rule.
 
     ADMIN sees everything. A PROJECT_MANAGER only issues of the projects they
     manage, so asking for somebody else's project returns an EMPTY result.
@@ -260,3 +277,259 @@ def report_rows(qs, limit=None):
         }
         for row in query
     ]
+
+
+# ---------------------------------------------------------------------------
+# Milestone 3 Day 3: Project Analytics & Software Quality Monitoring
+# ---------------------------------------------------------------------------
+
+def defect_density_analytics(user, project_id=None):
+    """
+    Defect density per project and per module (M3.3).
+    All metrics computed in the database (Count / annotate / values).
+
+    Returns:
+      {
+        "by_project": [{"project_id", "project_name", "issue_count", "module_count", "density"}],
+        "by_module": [{"project_id", "module", "issue_count"}],
+        "total_issues": int,
+        "total_modules": int,
+      }
+    """
+    if user.role == "ADMIN":
+        projects_qs = Project.objects.all()
+    elif user.role == "PROJECT_MANAGER":
+        projects_qs = Project.objects.filter(project_manager=user)
+    else:
+        projects_qs = Project.objects.none()
+
+    if project_id:
+        projects_qs = projects_qs.filter(project_id=project_id)
+
+    by_project = list(
+        projects_qs.annotate(
+            issue_count=Count("issues", distinct=True),
+            module_count=Count("issues__component", distinct=True),
+        )
+        .order_by("project_id")
+        .values("project_id", "project_name", "issue_count", "module_count")
+    )
+    for p in by_project:
+        p["density"] = (
+            round(p["issue_count"] / p["module_count"], 2)
+            if p["module_count"] > 0
+            else float(p["issue_count"])
+        )
+
+    qs = report_queryset(user, project_id)
+    by_module = list(
+        qs.exclude(component__isnull=True)
+        .exclude(component="")
+        .values("component", "project_id")
+        .annotate(issue_count=Count("issue_id"))
+        .order_by("-issue_count", "component")
+    )
+    for row in by_module:
+        row["module"] = row.pop("component")
+
+    total_issues = qs.count()
+    total_modules = (
+        qs.exclude(component__isnull=True)
+        .exclude(component="")
+        .values("component")
+        .distinct()
+        .count()
+    )
+
+    return {
+        "by_project": by_project,
+        "by_module": by_module,
+        "total_issues": total_issues,
+        "total_modules": total_modules,
+    }
+
+
+def resolution_time_analytics(user, project_id=None):
+    """
+    Average resolution time (resolved_date - created_date) in days (M3.3).
+    All metrics computed in the database (Avg / DurationField / annotate).
+
+    Returns:
+      {
+        "overall_avg_days": float,
+        "per_project": [{"project_id", "project_name", "avg_days", "resolved_count"}],
+      }
+    """
+    qs = report_queryset(user, project_id)
+    resolved_qs = qs.filter(resolved_date__isnull=False)
+
+    expr_dur = ExpressionWrapper(
+        F("resolved_date") - F("created_date"), output_field=fields.DurationField()
+    )
+
+    overall_res = resolved_qs.annotate(diff=expr_dur).aggregate(avg_diff=Avg("diff"))
+    overall_td = overall_res.get("avg_diff")
+    overall_avg_days = (
+        round(overall_td.total_seconds() / 86400, 2) if overall_td else 0.0
+    )
+
+    if user.role == "ADMIN":
+        projects_qs = Project.objects.all()
+    elif user.role == "PROJECT_MANAGER":
+        projects_qs = Project.objects.filter(project_manager=user)
+    else:
+        projects_qs = Project.objects.none()
+
+    if project_id:
+        projects_qs = projects_qs.filter(project_id=project_id)
+
+    per_proj_qs = list(
+        resolved_qs.annotate(diff=expr_dur)
+        .values("project_id", project_name=F("project__project_name"))
+        .annotate(avg_diff=Avg("diff"), resolved_count=Count("issue_id"))
+        .order_by("project_id")
+    )
+    found_map = {row["project_id"]: row for row in per_proj_qs}
+
+    per_project = []
+    for proj in projects_qs.order_by("project_id"):
+        data = found_map.get(proj.project_id)
+        if data and data.get("avg_diff"):
+            avg_days = round(data["avg_diff"].total_seconds() / 86400, 2)
+            resolved_count = data["resolved_count"]
+        else:
+            avg_days = 0.0
+            resolved_count = 0
+        per_project.append(
+            {
+                "project_id": proj.project_id,
+                "project_name": proj.project_name,
+                "avg_days": avg_days,
+                "resolved_count": resolved_count,
+            }
+        )
+
+    return {
+        "overall_avg_days": overall_avg_days,
+        "per_project": per_project,
+    }
+
+
+def status_breakdown_analytics(user, project_id=None):
+    """
+    Open / closed / pending issue analysis with all 5 statuses (M3.3).
+    All metrics computed in the database (counts_by_status).
+
+    Returns:
+      {
+        "open": int,
+        "in_progress": int,
+        "testing": int,
+        "resolved": int,
+        "closed": int,
+        "total": int,
+      }
+    """
+    qs = report_queryset(user, project_id)
+    by_st = counts_by_status(qs)
+    total = qs.count()
+    return {
+        "open": by_st.get("Open", 0),
+        "in_progress": by_st.get("In Progress", 0),
+        "testing": by_st.get("Testing", 0),
+        "resolved": by_st.get("Resolved", 0),
+        "closed": by_st.get("Closed", 0),
+        "total": total,
+    }
+
+
+def trends_analytics(user, project_id=None, ref_date=None):
+    """
+    Defect trend reports for the last 12 months (M3.3).
+    All counts computed in the database (TruncMonth / Count).
+    Every month is guaranteed present in chronological order (0 when empty).
+
+    Returns:
+      {
+        "created_per_month": [{"month": "YYYY-MM", "count": int}, ...],
+        "resolved_per_month": [{"month": "YYYY-MM", "count": int}, ...],
+      }
+    """
+    if ref_date is None:
+        ref_date = date.today()
+
+    year = ref_date.year
+    month = ref_date.month
+    months = []
+    for i in range(11, -1, -1):
+        m = month - i
+        y = year
+        while m <= 0:
+            m += 12
+            y -= 1
+        months.append(f"{y:04d}-{m:02d}")
+
+    start_y, start_m = int(months[0][:4]), int(months[0][5:7])
+    start_date = date(start_y, start_m, 1)
+
+    qs = report_queryset(user, project_id)
+
+    created_counts = {
+        row["m"].strftime("%Y-%m"): row["count"]
+        for row in (
+            qs.filter(created_date__gte=start_date)
+            .annotate(m=TruncMonth("created_date"))
+            .values("m")
+            .annotate(count=Count("issue_id"))
+            .order_by("m")
+        )
+        if row.get("m")
+    }
+    created_per_month = [
+        {"month": m, "count": created_counts.get(m, 0)} for m in months
+    ]
+
+    resolved_counts = {
+        row["m"].strftime("%Y-%m"): row["count"]
+        for row in (
+            qs.filter(resolved_date__isnull=False, resolved_date__gte=start_date)
+            .annotate(m=TruncMonth("resolved_date"))
+            .values("m")
+            .annotate(count=Count("issue_id"))
+            .order_by("m")
+        )
+        if row.get("m")
+    }
+    resolved_per_month = [
+        {"month": m, "count": resolved_counts.get(m, 0)} for m in months
+    ]
+
+    return {
+        "created_per_month": created_per_month,
+        "resolved_per_month": resolved_per_month,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Milestone 3 Day 4: Admin Dashboard & Defect Trend Visualization
+# ---------------------------------------------------------------------------
+
+def dashboard_analytics(user, project_id=None):
+    """
+    Dashboard analytics for ADMIN and PROJECT_MANAGER (M3.4).
+    Calculates by_status (5 statuses), by_severity (4 severities), trends (12 months),
+    total_issues, total_resolved, and total_open.
+    All computed entirely via database aggregations.
+    """
+    qs = report_queryset(user, project_id)
+    by_st = counts_by_status(qs)
+    by_sev = counts_by_severity(qs)
+    trends = trends_analytics(user, project_id)
+    return {
+        "by_status": by_st,
+        "by_severity": by_sev,
+        "trends": trends,
+        "total_issues": qs.count(),
+        "total_resolved": by_st.get("Resolved", 0),
+        "total_open": by_st.get("Open", 0),
+    }
