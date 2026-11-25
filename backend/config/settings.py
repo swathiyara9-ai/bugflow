@@ -23,6 +23,7 @@ env = environ.Env(
     DJANGO_DEBUG=(bool, False),
     JWT_ACCESS_MINUTES=(int, 30),
     JWT_REFRESH_DAYS=(int, 1),
+    GITHUB_REPO=(str, "swathiyara9-ai/bugflow"),
 )
 environ.Env.read_env(BASE_DIR / ".env")
 
@@ -194,3 +195,4 @@ CORS_ALLOWED_ORIGINS = [
 # App-specific settings
 # ---------------------------------------------------------------------------
 DEMO_PASSWORD = env("DEMO_PASSWORD", default="demo1234")
+GITHUB_REPO = env("GITHUB_REPO", default="swathiyara9-ai/bugflow")

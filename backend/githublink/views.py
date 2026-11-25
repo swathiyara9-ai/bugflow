@@ -1,12 +1,12 @@
 """
 Views for the githublink app.
 
-- GET  /api/github/repos/         list connected repositories for the current user
-- POST /api/github/link/          link an issue to a GitHub commit (ADMIN/PM only)
-- GET  /api/issues/{id}/github/   get GitHub references linked to an issue (anyone who can view the issue)
+- GET    /api/github/repos/         list connected repositories for the current user
+- POST   /api/github/link/          link an issue to a GitHub commit (ADMIN/PM only)
+- DELETE /api/github/links/<id>/    delete a linked commit (ADMIN any, PM managed project only)
+- GET    /api/issues/{id}/github/   get GitHub references linked to an issue (anyone who can view the issue)
 """
 
-from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -69,6 +69,44 @@ class GitHubLinkCreateView(APIView):
         return Response(out_serializer.data, status=status.HTTP_201_CREATED)
 
 
+class GitHubLinkDeleteView(APIView):
+    """
+    DELETE /api/github/links/<int:link_id>/
+    Deletes a linked GitHub commit reference.
+    - ADMIN: may delete any link.
+    - PROJECT_MANAGER: may delete only links on issues of projects they manage.
+    - DEVELOPER / TESTER: 403 Forbidden.
+    - Unauthenticated: 401 Unauthorized.
+    - Unknown id: 404 Not Found.
+    """
+
+    permission_classes = [IsAuthenticated, IsAdminOrPM]
+
+    def delete(self, request, link_id):
+        link = (
+            GitHubLink.objects.select_related("issue__project")
+            .filter(id=link_id)
+            .first()
+        )
+        if not link:
+            return Response(
+                {"detail": f"GitHub link '{link_id}' not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        if request.user.role == "PROJECT_MANAGER":
+            if link.issue.project.project_manager_id != request.user.user_id:
+                return Response(
+                    {
+                        "detail": "You do not have permission to delete links for this project."
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+        link.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
 class IssueGitHubRefsView(APIView):
     """
     GET /api/issues/{id}/github/
@@ -93,6 +131,10 @@ class IssueGitHubRefsView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        links = GitHubLink.objects.filter(issue=issue).select_related("linked_by").order_by("-created_at", "-id")
+        links = (
+            GitHubLink.objects.filter(issue=issue)
+            .select_related("linked_by")
+            .order_by("-created_at", "-id")
+        )
         serializer = GitHubLinkSerializer(links, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)

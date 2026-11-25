@@ -45,6 +45,7 @@ export default function IssueDetails() {
   const [githubRefs, setGithubRefs] = useState([])
   const [ghLoading, setGhLoading] = useState(true)
   const [ghError, setGhError] = useState('')
+  const [deletingLinkId, setDeletingLinkId] = useState(null)
 
   // Link Commit modal state
   const [showLinkModal, setShowLinkModal] = useState(false)
@@ -226,6 +227,22 @@ export default function IssueDetails() {
       setLinkError(apiErrorMessage(err, 'Could not link commit to this issue.'))
     } finally {
       setLinkBusy(false)
+    }
+  }
+
+  async function handleDeleteCommit(linkId) {
+    if (!window.confirm('Are you sure you want to delete this linked commit?')) {
+      return
+    }
+    setDeletingLinkId(linkId)
+    setGhError('')
+    try {
+      await api.delete(`/github/links/${linkId}/`)
+      await loadGitHubRefs()
+    } catch (err) {
+      setGhError(apiErrorMessage(err, 'Could not delete the linked commit.'))
+    } finally {
+      setDeletingLinkId(null)
     }
   }
 
@@ -458,9 +475,30 @@ export default function IssueDetails() {
                             {ref.commit_sha ? ref.commit_sha.slice(0, 7) : 'commit'} ↗
                           </a>
                         </div>
-                        <span className="muted" style={{ fontSize: '12px' }}>
-                          Linked by {ref.linked_by_name || 'User'} • {new Date(ref.created_at).toLocaleDateString()}
-                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                          <span className="muted" style={{ fontSize: '12px' }}>
+                            Linked by {ref.linked_by_name || 'User'} • {new Date(ref.created_at).toLocaleDateString()}
+                          </span>
+                          {isAdminOrPM && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-auto"
+                              style={{
+                                padding: '2px 8px',
+                                fontSize: '11px',
+                                color: '#b91c1c',
+                                backgroundColor: '#fef2f2',
+                                border: '1px solid #fecaca',
+                                borderRadius: '4px',
+                                cursor: deletingLinkId === ref.id ? 'not-allowed' : 'pointer',
+                              }}
+                              disabled={deletingLinkId === ref.id}
+                              onClick={() => handleDeleteCommit(ref.id)}
+                            >
+                              {deletingLinkId === ref.id ? 'Deleting…' : 'Delete'}
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <p style={{ margin: '8px 0 0', fontSize: '14px', color: '#334155', whiteSpace: 'pre-wrap' }}>
                         {ref.commit_message}
@@ -512,7 +550,7 @@ export default function IssueDetails() {
                   const val = typeof r === 'string' ? r : r.repo
                   const label = typeof r === 'string' ? r : `${r.repo} (${r.project_name || r.project_id})`
                   return (
-                    <option key={val} value={val}>
+                    <option key={`${r.project_id || ''}-${val}`} value={val}>
                       {label}
                     </option>
                   )

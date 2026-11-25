@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - 'milestone-*'
+  pull_request:
+    branches:
+      - main
+      - 'milestone-*'
+
+jobs:
+  backend:
+    name: Backend Tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_DB: bugflow_db
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgrespassword
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: "pip"
+          cache-dependency-path: "backend/requirements.txt"
+
+      - name: Install dependencies
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run backend tests
+        working-directory: backend
+        env:
+          DJANGO_SECRET_KEY: ci-dummy-secret-key-32-chars-long-for-testing
+          DJANGO_DEBUG: "False"
+          DB_NAME: bugflow_db
+          DB_USER: postgres
+          DB_PASSWORD: postgrespassword
+          DB_HOST: 127.0.0.1
+          DB_PORT: 5432
+          JWT_ACCESS_MINUTES: "30"
+          JWT_REFRESH_DAYS: "1"
+          DEMO_PASSWORD: ci-dummy-demo-password
+          GITHUB_REPO: swathiyara9-ai/bugflow
+        run: |
+          set -o pipefail
+          python manage.py test 2>&1 | tee test_output.txt
+          TEST_COUNT=$(grep -oE "Ran [0-9]+ tests" test_output.txt | tail -n 1 | awk '{print $2}')
+          echo "Total tests executed: ${TEST_COUNT}"
+          if [ -z "${TEST_COUNT}" ] || [ "${TEST_COUNT}" -lt 200 ]; then
+            echo "ERROR: Fewer than 200 tests ran (${TEST_COUNT:-0}). Failing CI build."
+            exit 1
+          fi
+
+  frontend:
+    name: Frontend Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: "frontend/package-lock.json"
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build

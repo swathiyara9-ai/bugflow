@@ -2,6 +2,7 @@
 Serializers for the githublink app.
 """
 
+from django.conf import settings
 from django.utils.text import slugify
 from rest_framework import serializers
 
@@ -17,6 +18,10 @@ def get_connected_repos_for_user(user):
     - ADMIN: all projects
     - PROJECT_MANAGER: managed projects only
     - DEVELOPER / TESTER: projects where they are assigned or reported issues
+
+    Returns the single real repo from settings.GITHUB_REPO (default: "swathiyara9-ai/bugflow")
+    for every project, keeping role scoping intact.
+    If a project has an explicit custom github_repo set, that is also supported.
     """
     if user.role == "ADMIN":
         projects = Project.objects.all().order_by("project_id")
@@ -28,11 +33,12 @@ def get_connected_repos_for_user(user):
             Q(issues__assigned_to=user) | Q(issues__created_by=user)
         ).distinct().order_by("project_id")
 
+    repo_default = getattr(settings, "GITHUB_REPO", "swathiyara9-ai/bugflow")
     repos = []
     for p in projects:
-        slug = slugify(p.project_name) or p.project_id.lower()
+        repo_name = (getattr(p, "github_repo", None) and p.github_repo.strip()) or repo_default
         repos.append({
-            "repo": f"bugflow/{slug}",
+            "repo": repo_name,
             "project_id": p.project_id,
             "project_name": p.project_name,
         })
@@ -43,6 +49,7 @@ def is_repo_connected_for_issue_and_user(repo_str, issue, user):
     """
     Validate that repo_str matches a connected repository for the issue's project
     and that the user has authority over it (PM must manage the project).
+    Supports settings.GITHUB_REPO, custom project.github_repo, and legacy fallback bugflow/<slug>.
     """
     if not repo_str or not issue:
         return False
@@ -57,11 +64,15 @@ def is_repo_connected_for_issue_and_user(repo_str, issue, user):
     # Check against the issue's project
     project = issue.project
     slug = slugify(project.project_name).lower()
+    global_repo = getattr(settings, "GITHUB_REPO", "swathiyara9-ai/bugflow").strip().lower()
     valid_names = {
+        global_repo,
         f"bugflow/{slug}",
         f"bugflow/{project.project_id.lower()}",
         f"{slug}",
     }
+    if getattr(project, "github_repo", None) and project.github_repo.strip():
+        valid_names.add(project.github_repo.strip().lower())
 
     if repo_clean in valid_names:
         return True

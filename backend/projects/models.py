@@ -24,6 +24,12 @@ class Project(models.Model):
         related_name="managed_projects",
     )
     lifecycle_status = models.CharField(max_length=50, default="ACTIVE")
+    github_repo = models.CharField(
+        max_length=200,
+        blank=True,
+        null=True,
+        help_text="GitHub repository in owner/repo format, e.g. 'octocat/Hello-World'",
+    )
 
     class Meta:
         ordering = ["project_id"]
