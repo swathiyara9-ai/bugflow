@@ -56,12 +56,16 @@ export function AuthProvider({ children }) {
     return res.data
   }
 
+  function updateUser(userData) {
+    setUser((prev) => (prev ? { ...prev, ...userData } : userData))
+  }
+
   function logout() {
     clearTokens()
     setUser(null)
   }
 
-  const value = { user, loading, login, register, logout, isAuthenticated: !!user }
+  const value = { user, loading, login, register, logout, updateUser, isAuthenticated: !!user }
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 

@@ -23,7 +23,9 @@ from .models import User
 from .serializers import (
     AdminUserCreateSerializer,
     AdminUserUpdateSerializer,
+    ChangePasswordSerializer,
     RegisterSerializer,
+    UserProfileUpdateSerializer,
     UserSerializer,
 )
 
@@ -84,12 +86,52 @@ class LoginView(APIView):
 
 
 class MeView(APIView):
-    """Return the currently authenticated user + role (needs a valid token)."""
+    """Return or update the currently authenticated user + role (needs a valid token)."""
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
         return Response(UserSerializer(request.user).data, status=status.HTTP_200_OK)
+
+    def patch(self, request):
+        serializer = UserProfileUpdateSerializer(
+            request.user, data=request.data, partial=True, context={"request": request}
+        )
+        serializer.is_valid(raise_exception=True)
+        user = serializer.save()
+        return Response(UserSerializer(user).data, status=status.HTTP_200_OK)
+
+
+class ChangePasswordView(APIView):
+    """
+    POST /api/auth/change-password/
+    Change password for the currently authenticated user.
+    Verifies current password, applies Django password validators,
+    and returns fresh JWT tokens so the user remains logged in.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = ChangePasswordSerializer(
+            data=request.data, context={"request": request}
+        )
+        serializer.is_valid(raise_exception=True)
+        user = serializer.save()
+
+        refresh = RefreshToken.for_user(user)
+        refresh["role"] = user.role
+        access = refresh.access_token
+        access["role"] = user.role
+
+        return Response(
+            {
+                "detail": "Password changed successfully.",
+                "access": str(access),
+                "refresh": str(refresh),
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 # ---------------------------------------------------------------------------

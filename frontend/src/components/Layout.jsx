@@ -13,10 +13,10 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 
 // Role menus (prd.md section 7).
-//   - ADMIN: adds Sprints + Backlog; Settings stays a placeholder.
+//   - ADMIN: adds Sprints + Backlog; Settings points to /settings.
 //   - PROJECT_MANAGER: replaces placeholder Sprints with real /sprints; adds Backlog.
 //   - DEVELOPER + TESTER: get Sprints (read-only); the old Comments placeholder is removed.
-// Settings stays a placeholder for ADMIN.
+// All roles have Settings pointing to /settings.
 const MENUS = {
   ADMIN: [
     { to: '/dashboard', label: 'Dashboard' },
@@ -27,7 +27,7 @@ const MENUS = {
     { to: '/database', label: 'Database' },
     { to: '/sprints', label: 'Sprints', kind: 'sprints' },
     { to: '/backlog', label: 'Backlog' },
-    { to: '/coming-soon?feature=Settings', label: 'Settings' },
+    { to: '/settings', label: 'Settings' },
   ],
   PROJECT_MANAGER: [
     { to: '/dashboard', label: 'Dashboard' },

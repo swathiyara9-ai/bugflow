@@ -1865,3 +1865,24 @@ a.stat-card:hover {
   gap: 10px;
   margin-top: 18px;
 }
+
+.alert-success {
+  background: #ecfdf5;
+  color: #065f46;
+  border: 1px solid #a7f3d0;
+}
+
+.form input[type="password"] {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 15px;
+  font-family: inherit;
+  background: #fff;
+}
+
+.form input[type="password"]:focus {
+  outline: 2px solid #bfdbfe;
+  border-color: var(--blue);
+}

@@ -1,8 +1,6 @@
 /*
- * Coming Soon (/coming-soon?feature=Sprints|Comments|Settings) — the
- * placeholder page for the menu items that arrive in a later milestone
- * (prd.md section 7). The feature name comes from the URL so ONE page serves
- * Sprints (PM), Comments (DEVELOPER) and Settings (ADMIN).
+ * Coming Soon (/coming-soon?feature=...) — placeholder page for features
+ * coming in a later milestone.
  */
 
 import { Link, useSearchParams } from 'react-router-dom'

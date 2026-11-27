@@ -35,6 +35,7 @@ class AuthTests(APITestCase):
         self.login_url = reverse("login")
         self.refresh_url = reverse("token-refresh")
         self.me_url = reverse("me")
+        self.change_password_url = reverse("change-password")
 
     # --- register ---
 
@@ -212,6 +213,230 @@ class AuthTests(APITestCase):
         bad = login.data["access"][:-1] + ("a" if login.data["access"][-1] != "a" else "b")
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {bad}")
         res = self.client.get(self.me_url)
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    # --- me PATCH (profile update) ---
+
+    def test_update_profile_display_name_success(self):
+        user = make_user("profile@example.org", "DEVELOPER", display_name="Old Name")
+        login = self.client.post(
+            self.login_url,
+            {"email": "profile@example.org", "password": STRONG_PASSWORD},
+            format="json",
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['access']}")
+        res = self.client.patch(
+            self.me_url,
+            {"display_name": "Updated Name"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["display_name"], "Updated Name")
+        user.refresh_from_db()
+        self.assertEqual(user.display_name, "Updated Name")
+
+    def test_update_profile_name_alias_success(self):
+        user = make_user("alias@example.org", "TESTER", display_name="Alias Old")
+        login = self.client.post(
+            self.login_url,
+            {"email": "alias@example.org", "password": STRONG_PASSWORD},
+            format="json",
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['access']}")
+        res = self.client.patch(
+            self.me_url,
+            {"name": "Alias New"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["display_name"], "Alias New")
+        user.refresh_from_db()
+        self.assertEqual(user.display_name, "Alias New")
+
+    def test_update_profile_rejects_role_change_400(self):
+        user = make_user("rolechange@example.org", "DEVELOPER")
+        login = self.client.post(
+            self.login_url,
+            {"email": "rolechange@example.org", "password": STRONG_PASSWORD},
+            format="json",
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['access']}")
+        res = self.client.patch(
+            self.me_url,
+            {"display_name": "Attempt", "role": "ADMIN"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        user.refresh_from_db()
+        self.assertEqual(user.role, "DEVELOPER")
+
+    def test_update_profile_rejects_email_change_400(self):
+        user = make_user("emailchange@example.org", "DEVELOPER")
+        login = self.client.post(
+            self.login_url,
+            {"email": "emailchange@example.org", "password": STRONG_PASSWORD},
+            format="json",
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['access']}")
+        res = self.client.patch(
+            self.me_url,
+            {"display_name": "Attempt", "email": "hacked@example.org"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        user.refresh_from_db()
+        self.assertEqual(user.email, "emailchange@example.org")
+
+    def test_update_profile_rejects_id_change_400(self):
+        user = make_user("idchange@example.org", "DEVELOPER")
+        login = self.client.post(
+            self.login_url,
+            {"email": "idchange@example.org", "password": STRONG_PASSWORD},
+            format="json",
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['access']}")
+        res = self.client.patch(
+            self.me_url,
+            {"display_name": "Attempt", "user_id": "USR-999"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        user.refresh_from_db()
+        self.assertNotEqual(user.user_id, "USR-999")
+
+    def test_update_profile_empty_name_400(self):
+        make_user("emptyname@example.org", "DEVELOPER")
+        login = self.client.post(
+            self.login_url,
+            {"email": "emptyname@example.org", "password": STRONG_PASSWORD},
+            format="json",
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['access']}")
+        res = self.client.patch(
+            self.me_url,
+            {"display_name": "   "},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_update_profile_unauthenticated_401(self):
+        res = self.client.patch(
+            self.me_url,
+            {"display_name": "Ghost"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    # --- change password ---
+
+    def test_change_password_success(self):
+        new_password = "BrandNew#SecurePass123"
+        user = make_user("changepw@example.org", "DEVELOPER")
+        login = self.client.post(
+            self.login_url,
+            {"email": "changepw@example.org", "password": STRONG_PASSWORD},
+            format="json",
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['access']}")
+        res = self.client.post(
+            self.change_password_url,
+            {
+                "current_password": STRONG_PASSWORD,
+                "new_password": new_password,
+                "confirm_password": new_password,
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIn("access", res.data)
+        self.assertIn("refresh", res.data)
+
+        # Login with old password must fail
+        old_login = self.client.post(
+            self.login_url,
+            {"email": "changepw@example.org", "password": STRONG_PASSWORD},
+            format="json",
+        )
+        self.assertEqual(old_login.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # Login with new password must succeed
+        new_login = self.client.post(
+            self.login_url,
+            {"email": "changepw@example.org", "password": new_password},
+            format="json",
+        )
+        self.assertEqual(new_login.status_code, status.HTTP_200_OK)
+
+    def test_change_password_wrong_current_password_400(self):
+        make_user("wrongpw@example.org", "TESTER")
+        login = self.client.post(
+            self.login_url,
+            {"email": "wrongpw@example.org", "password": STRONG_PASSWORD},
+            format="json",
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['access']}")
+        res = self.client.post(
+            self.change_password_url,
+            {
+                "current_password": "IncorrectPassword123!",
+                "new_password": "BrandNew#SecurePass123",
+                "confirm_password": "BrandNew#SecurePass123",
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("current_password", res.data)
+
+    def test_change_password_weak_password_400(self):
+        make_user("weakpw@example.org", "TESTER")
+        login = self.client.post(
+            self.login_url,
+            {"email": "weakpw@example.org", "password": STRONG_PASSWORD},
+            format="json",
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['access']}")
+        res = self.client.post(
+            self.change_password_url,
+            {
+                "current_password": STRONG_PASSWORD,
+                "new_password": "123",
+                "confirm_password": "123",
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("new_password", res.data)
+
+    def test_change_password_mismatched_confirmation_400(self):
+        make_user("mismatchpw@example.org", "TESTER")
+        login = self.client.post(
+            self.login_url,
+            {"email": "mismatchpw@example.org", "password": STRONG_PASSWORD},
+            format="json",
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['access']}")
+        res = self.client.post(
+            self.change_password_url,
+            {
+                "current_password": STRONG_PASSWORD,
+                "new_password": "BrandNew#SecurePass123",
+                "confirm_password": "Different#SecurePass123",
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("confirm_password", res.data)
+
+    def test_change_password_unauthenticated_401(self):
+        res = self.client.post(
+            self.change_password_url,
+            {
+                "current_password": STRONG_PASSWORD,
+                "new_password": "BrandNew#SecurePass123",
+                "confirm_password": "BrandNew#SecurePass123",
+            },
+            format="json",
+        )
         self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
 
 

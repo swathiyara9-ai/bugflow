@@ -21,6 +21,7 @@ urlpatterns = [
     # SimpleJWT's built-in refresh: POST {refresh} -> {access}
     path("auth/refresh/", TokenRefreshView.as_view(), name="token-refresh"),
     path("auth/me/", views.MeView.as_view(), name="me"),
+    path("auth/change-password/", views.ChangePasswordView.as_view(), name="change-password"),
     # --- User management (admin, plus PM developer list) ---
     path("users/", views.UserListCreateView.as_view(), name="user-list-create"),
     path("users/<str:user_id>/", views.UserDetailView.as_view(), name="user-detail"),
