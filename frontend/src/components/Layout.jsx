@@ -3,7 +3,7 @@
  * (Phase 4.2: full role menus from prd.md section 7).
  *
  * Each role gets its own menu; the sidebar ends with Logout, and the top bar
- * shows a decorative bell, the user's name and role, and Logout.
+ * shows the user's name and role, and Logout.
  * The "Issues" item lights up for /issues, /issues/:id and /issues/:id/edit
  * but never for /issues/new (where the TESTER's "Report Issue" item is active
  * instead) — no double highlights anywhere.
@@ -108,8 +108,6 @@ export default function Layout() {
 
       <div className="main-col">
         <header className="topbar">
-          {/* Decorative notification bell (prd.md section 12 — no real notifications in M1). */}
-          <span className="topbar-bell" title="Notifications (decorative)">🔔</span>
           <div className="topbar-user">
             <span className="topbar-name">{user.display_name}</span>
             <span className="role-pill">{user.role}</span>
