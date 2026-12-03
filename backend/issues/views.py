@@ -75,7 +75,7 @@ def _scoped_queryset(user):
     Others see all. select_related avoids N+1 queries on the list.
     """
     qs = Issue.objects.select_related(
-        "status", "project", "assigned_to", "created_by"
+        "status", "project", "assigned_to", "created_by", "sprint"
     )
     if user.role == "DEVELOPER":
         qs = qs.filter(assigned_to=user)
