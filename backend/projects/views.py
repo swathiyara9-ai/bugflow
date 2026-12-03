@@ -10,8 +10,8 @@ Views for the projects app (architecture.md section 6).
 from django.db import IntegrityError, transaction
 from rest_framework import generics
 from rest_framework.permissions import IsAuthenticated
-
-from core.permissions import IsAdminOrPM
+from rest_framework.exceptions import PermissionDenied
+from core.permissions import IsAdmin, IsAdminOrPM
 
 from .models import Project
 from .serializers import ProjectSerializer
@@ -67,4 +67,17 @@ class ProjectDetailView(generics.RetrieveUpdateAPIView):
         if self.request.method in ("PATCH", "PUT"):
             return [IsAuthenticated(), IsAdminOrPM()]
         return [IsAuthenticated()]
+        
+
+    def update(self, request, *args, **kwargs):
+        # PUT and PATCH both end up here. ADMIN may change any project;
+        # a PM only a project they manage (rules: "PM actions are limited
+        # to projects they manage; enforce on the server").
+        project = self.get_object()
+        if not IsAdmin().has_permission(request, self):
+            manager_id = getattr(project, "project_manager_id", project.project_manager)
+            if str(manager_id) != str(request.user.pk):
+                from rest_framework.exceptions import PermissionDenied
+                raise PermissionDenied("You can only modify projects you manage.")
+        return super().update(request, *args, **kwargs)
 
