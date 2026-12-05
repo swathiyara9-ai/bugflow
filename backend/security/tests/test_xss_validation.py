@@ -47,6 +47,7 @@ class StoredXssAndValidationTests(APITestCase):
             "severity": "High",
             "priority": "P2",
             "project": self.project_id,
+            "module": "Checkout",
         }
         data.update(over)
         return {k: v for k, v in data.items() if v is not None}
@@ -104,6 +105,7 @@ class StoredXssAndValidationTests(APITestCase):
             "title too long": {"title": "x" * 5000},
             "invalid issue_type": {"issue_type": "NotAType"},
             "invalid severity": {"severity": "NotASeverity"},
+            "missing module": {"module": None},
             "invalid priority": {"priority": "P99"},
             "unknown project": {"project": "PRJ-DOES-NOT-EXIST"},
             "title wrong type": {"title": ["a", "b"]},
