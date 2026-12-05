@@ -25,3 +25,5 @@
 
 - `python manage.py test issues`: 195 tests, OK.
 - Full suite before this change: 409 tests, OK.
+
+Data note: a stray project PRJ-999 (name 'P', 0 issues, 0 sprints) appeared in the development database on 2026-11-28 and was removed after a backup. Origin not verified.

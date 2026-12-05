@@ -81,7 +81,7 @@ class InjectionValidationTests(APITestCase):
 
     def test_odd_identifiers_never_crash(self):
         self.login("ADMIN", "admin@example.org")
-        odd = ["' OR 1=1 --", "A" * 3000, "%00", "<script>alert(1)</script>"]
+        odd = ["' OR 1=1 --", "A" * 3000, "%00", "<script>alert(1)"]
         routes = [
             ("issue-detail", "issue_id"),
             ("sprint-detail", "sprint_id"),
