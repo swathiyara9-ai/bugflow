@@ -42,3 +42,9 @@
 - Finding (fixed): the link endpoint accepted any text of up to 40 characters as a commit SHA and any http or https URL as a commit link (9 sub-cases returned 201 instead of 400 before the fix, e.g. a URL on another host, localhost, a look-alike host github.com.evil.com, another repository). file:// and javascript: URLs were already rejected by Django's URLField.
 - Fix: the SHA must be 7 to 40 hexadecimal characters and a supplied commit URL must start with https://github.com/<linked repository>/commit/. Retest: the new tests and the existing githublink tests pass (38 tests).
 - Note: no explicit rule for these two cases existed in the docs, so the tests apply the secure default and are named with the suffix _secure_default.
+
+## Addendum: GitHub link validation (Milestone 4, Day 3)
+- Tests: security.tests.test_github_link_validation (5 tests).
+- Finding (fixed): the link endpoint accepted any text of up to 40 characters as a commit SHA and any http or https URL as a commit link (9 sub-cases returned 201 instead of 400 before the fix, e.g. a URL on another host, localhost, a look-alike host github.com.evil.com, another repository). file:// and javascript: URLs were already rejected by Django's URLField.
+- Fix: the SHA must be 7 to 40 hexadecimal characters and a supplied commit URL must start with https://github.com/<linked repository>/commit/. Retest: the new tests and the existing githublink tests pass (38 tests).
+- Note: no explicit rule for these two cases existed in the docs, so the tests apply the secure default and are named with the suffix _secure_default.
