@@ -2,6 +2,7 @@
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 from rest_framework.test import APITestCase
+from issues.models import WorkflowState
 
 from security.tests.test_jwt import STRONG_PASSWORD, make_user
 
@@ -15,6 +16,18 @@ XSS = [
 
 class StoredXssAndValidationTests(APITestCase):
     def setUp(self):
+        for sid, name, seq, term in [
+            ("ST-01", "Open", 1, False),
+            ("ST-02", "In Progress", 2, False),
+            ("ST-03", "Testing", 3, False),
+            ("ST-04", "Resolved", 4, True),
+            ("ST-05", "Closed", 5, True),
+        ]:
+            WorkflowState.objects.get_or_create(
+                state_id=sid,
+                defaults={"state_name": name, "sequence": seq, "terminal": term},
+            )
+        
         make_user("admin@example.org", "ADMIN")
         make_user("pm@example.org", "PROJECT_MANAGER")
         pm_id = User.objects.get(email="pm@example.org").user_id
@@ -105,10 +118,10 @@ class StoredXssAndValidationTests(APITestCase):
             "title too long": {"title": "x" * 5000},
             "invalid issue_type": {"issue_type": "NotAType"},
             "invalid severity": {"severity": "NotASeverity"},
-            "missing module": {"module": None},
             "invalid priority": {"priority": "P99"},
             "unknown project": {"project": "PRJ-DOES-NOT-EXIST"},
             "title wrong type": {"title": ["a", "b"]},
+            "missing module": {"module": None},
         }
         for name, over in cases.items():
             with self.subTest(case=name):
