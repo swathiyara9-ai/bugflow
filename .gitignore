@@ -27,3 +27,5 @@ backup/
 backend/media/
 
 backend/media/
+
+.coverage
