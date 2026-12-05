@@ -1,7 +1,7 @@
 """
 Serializers for the githublink app.
 """
-
+import re
 from django.conf import settings
 from django.utils.text import slugify
 from rest_framework import serializers
@@ -136,6 +136,10 @@ class GitHubLinkCreateSerializer(serializers.Serializer):
 
         if not commit_sha:
             raise serializers.ValidationError({"commit_sha": "commit_sha cannot be empty."})
+        if not re.fullmatch(r"[0-9a-fA-F]{7,40}", commit_sha):
+            raise serializers.ValidationError(
+                {"commit_sha": "commit_sha must be 7 to 40 hexadecimal characters."}
+            )
         if not commit_message:
             raise serializers.ValidationError({"commit_message": "commit_message cannot be empty."})
 
@@ -156,9 +160,15 @@ class GitHubLinkCreateSerializer(serializers.Serializer):
         attrs["commit_sha"] = commit_sha
         attrs["commit_message"] = commit_message
 
-        # Auto-compute commit_url if empty
+        # Auto-compute commit_url if empty; otherwise it must point to the linked repository
         commit_url = attrs.get("commit_url", "").strip()
         if not commit_url:
             attrs["commit_url"] = f"https://github.com/{repo}/commit/{commit_sha}"
+        elif not commit_url.startswith(f"https://github.com/{repo}/commit/"):
+            raise serializers.ValidationError(
+                {"commit_url": "commit_url must point to the linked repository on https://github.com."}
+            )
+        else:
+            attrs["commit_url"] = commit_url
 
         return attrs
