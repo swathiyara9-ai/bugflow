@@ -10,7 +10,7 @@ Scope: how to run BugFlow with production settings on a single machine (waitress
 | Variable | Purpose |
 |---|---|
 | DJANGO_SECRET_KEY | Required (no default). Long random value of at least 32 bytes: python -c "import secrets; print(secrets.token_urlsafe(64))" |
-| DJANGO_DEBUG | Defaults to False. Must be False in a deployment |
+| DJANGO_DEBUG | Defaults to False when the variable is absent. The development .env sets True; set False for a deployment |
 | DB_NAME, DB_USER, DB_PASSWORD, DB_HOST, DB_PORT | PostgreSQL connection (no defaults) |
 | JWT_ACCESS_MINUTES, JWT_REFRESH_DAYS | Token lifetimes (no defaults) |
 | CORS_ALLOWED_ORIGINS | Comma-separated extra frontend origins, for example http://localhost:4173 |
@@ -26,7 +26,7 @@ ALLOWED_HOSTS is fixed to localhost and 127.0.0.1 in backend\config\settings.py.
     pip install waitress
     python manage.py migrate
 
-Important: migrate alone does not create the workflow states (Open, In Progress, Testing, Resolved, Closed). On an empty database, creating an issue fails with "WorkflowState matching query does not exist". The sample-data import creates them. Find the import command with: git grep -n "Import complete" -- "*.py". Do not use the sample data or its demo password for real users.
+Important: migrate alone does not create the workflow states (Open, In Progress, Testing, Resolved, Closed). On an empty database, creating an issue fails with "WorkflowState matching query does not exist". The sample-data import creates them. Load it with: python manage.py import_dataset (read its options with python manage.py import_dataset --help first; do not run it on a database that already holds data unless the help says that is safe). Do not use the sample data or its demo password for real users.
 
 ## 4. Deployment checks
     python manage.py check
@@ -48,13 +48,13 @@ Terminal 1 (backend, venv active):
 
 Terminal 2 (frontend):
     cd frontend
-    npx vite preview --port 4173 --strictPort
+    npm run preview -- --port 4173 --strictPort
 
 Open http://localhost:4173 and log in. Health check: http://localhost:8000/api/health/ returns {"status": "ok", "database": "connected"}.
 
 ## 7. Backup, restore and rollback
 - Backup: from backend, with the venv active:
-      python manage.py dumpdata -e contenttypes -e auth.permission --indent 2 -o ..\backup.json
+      python manage.py dumpdata -e contenttypes -e auth.permission --indent 2 -o ..\..\bugflow_scratch\backup.json
   Keep the file outside git. A full database backup can also be taken with pg_dump (load the password from .env into PGPASSWORD for that window only; never print or commit it).
 - Restore: load the backup into a migrated database with: python manage.py loaddata ..\backup.json
 - Rollback: tag each release (git tag name), check out the previous tag, rebuild the frontend, restore the last backup if the data changed.
@@ -75,3 +75,7 @@ Open http://localhost:4173 and log in. Health check: http://localhost:8000/api/h
 | Everyone is logged out | The secret key changed; log in again |
 | WorkflowState matching query does not exist | The workflow states are missing; run the sample-data import |
 | Page loads but all requests fail | The backend is not running or VITE_API_URL points to the wrong address |
+
+- Backup taken before the run: dumpdata of the database (about 1.3 MB), stored outside the repository.
+- Backend served by waitress (waitress-serve --listen=127.0.0.1:8000 --threads=8 config.wsgi:application): "Serving on http://127.0.0.1:8000".
+- CORS: a preflight request from http://localhost:4173 to /api/auth/login/ was accepted (Access-Control-Allow-Origin returned).

@@ -29,3 +29,5 @@ backend/media/
 backend/media/
 
 .coverage
+
+backup*.json

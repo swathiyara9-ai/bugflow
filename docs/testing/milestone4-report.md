@@ -39,7 +39,7 @@ Other checks: no tokens or private keys in git; .env not tracked; no dangerously
 ## Day 4: Usability testing (done)
 - Manual walkthrough as the four roles: 9 of 9 checks passed (sidebar pages load; add a comment; GitHub References shows; PM creates a sprint on a managed project and moves a board card; Developer sees only own issues and the Link Commit button is hidden; Tester is offered only Testing -> Resolved; logout and protected URL redirect to login). Details: docs/testing/usability-test-report.md. Limits: one tester, local machine, no external users.
 
-## Day 5: Advanced reporting and documentation (in progress)
+## Day 5: Advanced reporting and documentation (done)
 Figures below come from the seeded synthetic dataset and say nothing about real team performance.
 | Metric | Value | Source |
 |---|---|---|
@@ -49,9 +49,12 @@ Figures below come from the seeded synthetic dataset and say nothing about real 
 | Monthly created and resolved | 12-month window | /api/analytics/trends/ |
 | Defect density | per project and per module | /api/analytics/defect-density/ |
 - resolved_per_month adds up to 126 while resolution-time counts 442 resolved or closed issues: the trends endpoint uses a 12-month window and the resolution-time endpoint counts all resolved or closed issues.
-- Documents: docs/api/api-reference.md and docs/api/routes.txt (done), docs/user-guide.md (done), deployment guide and Postman collection update (pending).
+- Documents: docs/api/api-reference.md and docs/api/routes.txt, docs/user-guide.md, docs/deployment.md (all written). The Postman collection update was not done.
 
-## Day 6: Deployment and demonstration (pending)
+## Day 6: Production-style run (done) and demonstration
+- python manage.py check: no issues. python manage.py check --deploy: 4 warnings, all HTTPS-related (SECURE_HSTS_SECONDS, SECURE_SSL_REDIRECT, SESSION_COOKIE_SECURE, CSRF_COOKIE_SECURE); no DEBUG or secret-key warning.
+- Frontend build succeeded (918 modules; main bundle 710.58 kB, 202.14 kB gzipped; Vite size warning only). Backend served by waitress, frontend by vite preview at http://localhost:4173. Backup taken first. Details: docs/deployment.md.
+- Final demonstration and presentation: to be done by the team.
 
 ## Skipped or not verified (recorded honestly)
 - Day 1 manual 12-step UI test (replaced by the 9-check Day 4 walkthrough).
@@ -59,3 +62,7 @@ Figures below come from the seeded synthetic dataset and say nothing about real 
 - Reports, analytics and dashboard role scoping rely on the Milestone 3 tests (part of the full suite), not on new tests.
 - No dependency vulnerability scan, no penetration-testing tools, no deployed server, no online hosting.
 - HTTPS hardening settings (SECURE_SSL_REDIRECT, secure cookies, HSTS) are not set; they belong to real hosting.
+
+- Postman collection not updated for the endpoints added in Milestones 3 and 4 (the Markdown API reference is current).
+- Coverage (94%) was measured before the fix-rate endpoint was added and was not re-measured.
+- Concurrency test not re-run on waitress; online hosting not performed.

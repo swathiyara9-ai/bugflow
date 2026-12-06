@@ -40,3 +40,5 @@
 - Tests: security.tests.test_github_link_validation (5 tests).
 - Finding (fixed): the link endpoint accepted any text of up to 40 characters as a commit SHA and any http or https URL as a commit link (9 sub-cases returned 201 instead of 400 before the fix, e.g. a URL on another host, localhost, a look-alike host github.com.evil.com, another repository). file:// and javascript: URLs were already rejected by Django's URLField.
 Fix: the SHA must be 7 to 40 hexadecimal characters and a supplied commit URL must start with https://github.com/<linked repository>/commit/. Retest: the first retest ran 38 tests with 1 failure (test_link_commit_explicit_commit_url, 400 instead of 201), because that older Milestone 3 test posted a commit URL for a different repository (custom/repo) than the repository it linked. The new rule correctly rejects that combination, so the test data was corrected. After the correction the 38 tests pass (Ran 38 tests, OK).
+
+Note: the development backend\.env sets DJANGO_DEBUG=True; DEBUG is False only when the variable is absent or set to False. The production-style run (see docs/deployment.md) sets it to False.
