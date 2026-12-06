@@ -504,3 +504,13 @@ class AnalyticsTrendsView(APIView):
     def get(self, request):
         project = request.query_params.get("project") or None
         return Response(trends_analytics(request.user, project))
+class AnalyticsFixRateView(APIView):
+    """GET /api/analytics/fix-rate/?project=<id> (ADMIN, PM). Bug fix rate in percent."""
+
+    permission_classes = [IsAuthenticated, IsAdminOrPM]
+
+    def get(self, request):
+        from .analytics import fix_rate_analytics
+
+        project = request.query_params.get("project") or None
+        return Response(fix_rate_analytics(request.user, project))

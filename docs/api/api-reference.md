@@ -77,6 +77,7 @@ Base path: /api/. Format: JSON. Source of the route list: Django URL resolver (d
 | /api/analytics/resolution-time/ | GET | Resolution time |
 | /api/analytics/status-breakdown/ | GET | Status breakdown |
 | /api/analytics/trends/ | GET | Trends |
+| /api/analytics/fix-rate/ | GET | Bug fix rate: (resolved + closed) / total, overall and per project. ADMIN and PM only |
 
 ### GitHub links
 | Route | Methods | Purpose |
@@ -97,3 +98,4 @@ Base path: /api/. Format: JSON. Source of the route list: Django URL resolver (d
 
 ## Not documented here
 Response bodies and every request field are not listed; see the serializers, the Postman collection in docs/postman and the test files for working examples.
+

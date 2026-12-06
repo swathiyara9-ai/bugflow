@@ -30,6 +30,7 @@
 /api/analytics/resolution-time/ | GET | name=analytics-resolution-time | view=AnalyticsResolutionTimeView
 /api/analytics/status-breakdown/ | GET | name=analytics-status-breakdown | view=AnalyticsStatusBreakdownView
 /api/analytics/trends/ | GET | name=analytics-trends | view=AnalyticsTrendsView
+/api/analytics/fix-rate/ | GET | name=analytics-fix-rate | view=AnalyticsFixRateView
 /api/projects/ | GET,POST | name=project-list-create | view=ProjectListCreateView
 /api/projects/<str:project_id>/ | GET,PUT,PATCH | name=project-detail | view=ProjectDetailView
 /api/issues/<str:issue_id>/comments/ | GET,POST | name=issue-comments | view=CommentListCreateView

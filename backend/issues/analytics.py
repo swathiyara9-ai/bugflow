@@ -533,3 +533,31 @@ def dashboard_analytics(user, project_id=None):
         "total_resolved": by_st.get("Resolved", 0),
         "total_open": by_st.get("Open", 0),
     }
+def fix_rate_analytics(user, project_id=None):
+    """Bug fix rate = (Resolved + Closed) / all issues, in percent (M4 Day 5).
+
+    Reuses status_breakdown_analytics, so the role scope (ADMIN all issues,
+    PM managed projects, others empty) stays in one place.
+    """
+
+    def _rate(counts):
+        total = counts.get("total", 0)
+        resolved = counts.get("resolved", 0)
+        closed = counts.get("closed", 0)
+        fixed = resolved + closed
+        return {
+            "total": total,
+            "resolved": resolved,
+            "closed": closed,
+            "fixed": fixed,
+            "fix_rate_percent": round(fixed * 100.0 / total, 1) if total else 0.0,
+        }
+
+    result = {"overall": _rate(status_breakdown_analytics(user, project_id)), "per_project": []}
+    if not project_id:
+        ids = sorted(set(report_queryset(user).values_list("project", flat=True)))
+        for pid in ids:
+            row = _rate(status_breakdown_analytics(user, pid))
+            row["project_id"] = pid
+            result["per_project"].append(row)
+    return result

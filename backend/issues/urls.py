@@ -78,4 +78,9 @@ urlpatterns = [
         views.AnalyticsTrendsView.as_view(),
         name="analytics-trends",
     ),
+    path(
+        "analytics/fix-rate/",
+        views.AnalyticsFixRateView.as_view(),
+        name="analytics-fix-rate",
+    ),
 ]
