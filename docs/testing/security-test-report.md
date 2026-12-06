@@ -1,4 +1,4 @@
-﻿# Security Test Report (Milestone 4, Day 3)
+# Security Test Report (Milestone 4, Day 3)
 
 ## Method and limits
 - Automated tests (Django APITestCase) run with python manage.py test against a throw-away test database. The real database was not used.
@@ -36,15 +36,7 @@
 - No dependency vulnerability scan (pip-audit) and no external penetration test were run.
 - Reports, analytics and dashboard role scoping rely on the Milestone 3 tests, which are part of the full suite; they were not re-tested separately here.
 
-
 ## Addendum: GitHub link validation (Milestone 4, Day 3)
 - Tests: security.tests.test_github_link_validation (5 tests).
 - Finding (fixed): the link endpoint accepted any text of up to 40 characters as a commit SHA and any http or https URL as a commit link (9 sub-cases returned 201 instead of 400 before the fix, e.g. a URL on another host, localhost, a look-alike host github.com.evil.com, another repository). file:// and javascript: URLs were already rejected by Django's URLField.
-- Fix: the SHA must be 7 to 40 hexadecimal characters and a supplied commit URL must start with https://github.com/<linked repository>/commit/. Retest: the new tests and the existing githublink tests pass (38 tests).
-- Note: no explicit rule for these two cases existed in the docs, so the tests apply the secure default and are named with the suffix _secure_default.
-
-## Addendum: GitHub link validation (Milestone 4, Day 3)
-- Tests: security.tests.test_github_link_validation (5 tests).
-- Finding (fixed): the link endpoint accepted any text of up to 40 characters as a commit SHA and any http or https URL as a commit link (9 sub-cases returned 201 instead of 400 before the fix, e.g. a URL on another host, localhost, a look-alike host github.com.evil.com, another repository). file:// and javascript: URLs were already rejected by Django's URLField.
-- Fix: the SHA must be 7 to 40 hexadecimal characters and a supplied commit URL must start with https://github.com/<linked repository>/commit/. Retest: the new tests and the existing githublink tests pass (38 tests).
-- Note: no explicit rule for these two cases existed in the docs, so the tests apply the secure default and are named with the suffix _secure_default.
+Fix: the SHA must be 7 to 40 hexadecimal characters and a supplied commit URL must start with https://github.com/<linked repository>/commit/. Retest: the first retest ran 38 tests with 1 failure (test_link_commit_explicit_commit_url, 400 instead of 201), because that older Milestone 3 test posted a commit URL for a different repository (custom/repo) than the repository it linked. The new rule correctly rejects that combination, so the test data was corrected. After the correction the 38 tests pass (Ran 38 tests, OK).

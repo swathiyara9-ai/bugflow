@@ -354,7 +354,7 @@ class GitHubLinkEndpointTests(GitHubLinkTestBase):
     def test_link_commit_explicit_commit_url(self):
         """If commit_url is provided, it is stored as specified."""
         self.login(self.admin)
-        custom_url = "https://github.com/custom/repo/commit/1234567890abcdef"
+        custom_url = "https://github.com/swathiyara9-ai/bugflow/commit/1234567890abcdef"
         payload = {
             "issue_id": self.issue1.issue_id,
             "repo": "swathiyara9-ai/bugflow",
